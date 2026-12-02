@@ -1,0 +1,40 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: fonts-inter
+Upstream-Contact: The Inter Project Authors <rasmus@notion.se>
+Source: https://github.com/rsms/inter
+Files-Excluded: docs/font-files/*.woff* docs/lab docs/samples
+ docs/res misc/ttf2woff misc/UnicodeData.txt
+
+Files: *
+Copyright: 2016-2023 The Inter Project Authors <rasmus@notion.se>
+ .
+ Inter a trademark of Rasmus Andersson (DBA: RSMS)
+Comment:
+ README.md says: "'Inter' is a Reserved Font Name by Rasmus Andersson
+ (font vendor code RSMS)."
+ However, this is just out of sync with LICENSE.txt, as documented by
+ https://github.com/rsms/inter/issues/901
+License: OFL-1.1-no-RFN
+
+License: OFL-1.1-no-RFN
+ On Debian systems, the complete text of the Open Font License
+ version 1.1 can be found in "/usr/share/common-licenses/OFL-1.1".
+
+Files: debian/*
+Copyright: 2019-2024 Alex Myczko <tar@debian.org>
+License: GPL-2+
+ This package is free software; you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation; either version 2 of the License, or
+ (at your option) any later version.
+ .
+ This package is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ GNU General Public License for more details.
+ .
+ You should have received a copy of the GNU General Public License
+ along with this program. If not, see <https://www.gnu.org/licenses/>
+ .
+ On Debian systems, the complete text of the GNU General
+ Public License version 2 can be found in "/usr/share/common-licenses/GPL-2".

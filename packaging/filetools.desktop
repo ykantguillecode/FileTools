@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=FileTools
+GenericName=File Converter
+Comment=Local tools for text files, notes, images and PDFs
+Exec=filetools
+Icon=filetools
+Terminal=false
+Categories=Utility;
+Keywords=pdf;ocr;convert;images;markdown;text;
+StartupNotify=true
+StartupWMClass=filetools

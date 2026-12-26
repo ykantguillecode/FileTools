@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 
 use filetools_core::{CANCELLED, Ctx, sys};
 
+use crate::pdf::publish;
+
 pub fn to_markdown(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let target = ctx.output(file, "md");
     let text = run_markitdown(file, ctx)?;
@@ -45,8 +47,9 @@ fn run_markitdown(file: &Path, ctx: &mut Ctx) -> Result<String, String> {
 
 pub fn pdf_to_docx(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let target = ctx.output(file, "docx");
-    sys::ensure_parent(&target)?;
-    let mut args: Vec<String> = vec![file.display().to_string(), target.display().to_string()];
+    let temporary = ctx.temp_dir()?;
+    let part = temporary.path().join("document.docx");
+    let mut args: Vec<String> = vec![file.display().to_string(), part.display().to_string()];
     // Only a real range needs a page count (and the pdfinfo process behind it).
     let range = ctx.opts.page_range.trim();
     if !range.is_empty() {
@@ -58,21 +61,15 @@ pub fn pdf_to_docx(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     }
 
     ctx.checkpoint()?;
-    if let Err(error) =
-        run_python_script("pdf_to_docx.py", PDF_DOCX_SCRIPT, &["pdf2docx"], &args, ctx)
-    {
-        if error == CANCELLED {
-            let _ = std::fs::remove_file(&target);
-        }
-        return Err(error);
-    }
+    run_python_script("pdf_to_docx.py", PDF_DOCX_SCRIPT, &["pdf2docx"], &args, ctx)?;
 
-    if !target.exists() {
+    if !part.exists() {
         return Err(
             "pdf2docx did not produce a document. The PDF may be damaged or password protected."
                 .to_owned(),
         );
     }
+    publish(&part, &target)?;
     ctx.info(format!(
         "{} → {}",
         sys::file_name(file),
@@ -105,8 +102,9 @@ pub fn docx_page_span(selection: &[u32], pages: u32) -> Result<(u32, u32), Strin
 
 pub fn images_to_pdf(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let target = ctx.output_suffixed(&files[0], "images", "pdf");
-    sys::ensure_parent(&target)?;
-    let mut args = vec![target.display().to_string()];
+    let temporary = ctx.temp_dir()?;
+    let part = temporary.path().join("images.pdf");
+    let mut args = vec![part.display().to_string()];
     for (index, file) in files.iter().enumerate() {
         ctx.checkpoint()?;
         args.push(file.display().to_string());
@@ -124,9 +122,10 @@ pub fn images_to_pdf(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, S
         ctx,
     )?;
 
-    if !target.exists() {
+    if !part.exists() {
         return Err("The PDF was not created. Check that every image can be opened.".to_owned());
     }
+    publish(&part, &target)?;
     ctx.progress(1.0, "PDF built");
     ctx.info(format!(
         "{} images → {}",

@@ -1,74 +1,135 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use filetools_core::{Ctx, sys};
+use filetools_core::{CANCELLED, Ctx, parallel, sys};
+
+/// How much of a file is compared before reading all of it.
+const HEAD: u64 = 64 * 1024;
+
+/// Run `hash` over `files` in parallel. A file that cannot be read yields its
+/// own error instead of stopping the rest; only cancelling stops the job.
+fn hash_all<T: Sync, H: Send>(
+    files: &[T],
+    ctx: &mut Ctx,
+    verb: &str,
+    hash: impl Fn(&T, &AtomicBool) -> Result<H, String> + Sync,
+) -> Result<Vec<Result<H, String>>, String> {
+    let cancel = ctx.cancel_flag();
+    parallel(
+        files,
+        ctx.workers,
+        cancel,
+        |_, file| match hash(file, cancel) {
+            Err(error) if error == CANCELLED => Err(error),
+            result => Ok(result),
+        },
+        |done| {
+            ctx.progress(
+                done as f32 / files.len() as f32,
+                format!("{verb} {done} of {}", files.len()),
+            )
+        },
+    )
+}
 
 pub fn checksums(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    let target = ctx.out_named("SHA256SUMS.txt");
+    let hashes = hash_all(files, ctx, "Hashed", |file, cancel| hash_file(file, cancel))?;
     let mut manifest = String::new();
-
-    for (index, file) in files.iter().enumerate() {
-        ctx.checkpoint()?;
-        ctx.progress(
-            index as f32 / files.len().max(1) as f32,
-            format!("Hashing {}", sys::file_name(file)),
-        );
-        let hash = hash_file(file)?;
-        manifest.push_str(&format!("{hash}  {}\n", sys::file_name(file)));
+    let mut hashed = 0usize;
+    for (file, hash) in files.iter().zip(hashes) {
+        match hash {
+            Ok(hash) => {
+                hashed += 1;
+                manifest.push_str(&format!("{hash}  {}\n", sys::file_name(file)));
+            }
+            Err(error) => {
+                ctx.warn(format!("Skipped: {error}"));
+                // `sha256sum -c` ignores comment lines.
+                manifest.push_str(&format!("# skipped: {}\n", sys::file_name(file)));
+            }
+        }
+    }
+    if hashed == 0 {
+        return Err("None of the files could be read.".to_owned());
     }
 
+    let target = ctx.out_named("SHA256SUMS.txt");
     sys::write_text(&target, &manifest)?;
     ctx.progress(1.0, "Manifest written");
     ctx.info(format!(
-        "{} hash{} → {}",
-        files.len(),
-        if files.len() == 1 { "" } else { "es" },
+        "{hashed} hash{} → {}",
+        if hashed == 1 { "" } else { "es" },
         sys::file_name(&target)
     ));
     Ok(vec![target])
 }
 
 pub fn duplicates(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
+    let mut skipped = Vec::new();
+    let mut by_size: BTreeMap<u64, Vec<&PathBuf>> = BTreeMap::new();
     for file in files {
-        if let Ok(metadata) = std::fs::metadata(file) {
-            by_size
-                .entry(metadata.len())
-                .or_default()
-                .push(file.clone());
+        match std::fs::metadata(file) {
+            Ok(metadata) => by_size.entry(metadata.len()).or_default().push(file),
+            Err(error) => skipped.push((
+                file,
+                format!("could not read {}: {error}", sys::file_name(file)),
+            )),
+        }
+    }
+    let candidates: Vec<(u64, &PathBuf)> = by_size
+        .into_iter()
+        .filter(|(_, same)| same.len() > 1)
+        .flat_map(|(size, same)| same.into_iter().map(move |file| (size, file)))
+        .collect();
+
+    // First the head of every candidate, then the whole file only where those match.
+    let heads = hash_all(&candidates, ctx, "Compared", |(_, file), cancel| {
+        blake_hash(file, HEAD, cancel)
+    })?;
+    let mut by_head: HashMap<(u64, [u8; 32]), Vec<&PathBuf>> = HashMap::new();
+    for (&(size, file), head) in candidates.iter().zip(heads) {
+        match head {
+            Ok(head) => by_head.entry((size, head.into())).or_default().push(file),
+            Err(error) => skipped.push((file, error)),
         }
     }
 
-    let mut groups: Vec<(u64, Vec<PathBuf>)> = Vec::new();
-    let mut hashed = 0usize;
-
-    for (size, candidates) in by_size {
-        if candidates.len() < 2 {
+    // Keyed so that iteration goes from the largest size down.
+    let mut by_hash: BTreeMap<(Reverse<u64>, [u8; 32]), Vec<&PathBuf>> = BTreeMap::new();
+    let mut long = Vec::new();
+    for ((size, head), same) in by_head {
+        if same.len() < 2 {
             continue;
         }
-        let mut by_hash: BTreeMap<String, Vec<PathBuf>> = BTreeMap::new();
-        for file in candidates {
-            ctx.checkpoint()?;
-            hashed += 1;
-            ctx.progress(
-                hashed as f32 / files.len().max(1) as f32,
-                format!("Comparing {}", sys::file_name(&file)),
-            );
-            let hash = blake_hash(&file)?;
-            by_hash
-                .entry(hash.to_hex().to_string())
-                .or_default()
-                .push(file);
+        if size <= HEAD {
+            by_hash.insert((Reverse(size), head), same);
+        } else {
+            long.extend(same.into_iter().map(|file| (size, file)));
         }
-        for (_, copies) in by_hash {
-            if copies.len() > 1 {
-                groups.push((size, copies));
-            }
+    }
+    // `by_head` is unordered; keep the report stable.
+    long.sort_unstable();
+    let full = hash_all(&long, ctx, "Read", |(_, file), cancel| {
+        blake_hash(file, u64::MAX, cancel)
+    })?;
+    for (&(size, file), hash) in long.iter().zip(full) {
+        match hash {
+            Ok(hash) => by_hash
+                .entry((Reverse(size), hash.into()))
+                .or_default()
+                .push(file),
+            Err(error) => skipped.push((file, error)),
         }
     }
 
-    groups.sort_by_key(|(size, _)| std::cmp::Reverse(*size));
+    let groups: Vec<(u64, Vec<&PathBuf>)> = by_hash
+        .into_iter()
+        .filter(|(_, group)| group.len() > 1)
+        .map(|((Reverse(size), _), group)| (size, group))
+        .collect();
     let copies: usize = groups.iter().map(|(_, group)| group.len()).sum();
     let reclaimable: u64 = groups
         .iter()
@@ -97,6 +158,13 @@ pub fn duplicates(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, Stri
                 report.push_str(&format!("  {}\n", file.display()));
             }
             report.push('\n');
+        }
+    }
+    if !skipped.is_empty() {
+        report.push_str("\nSkipped (could not be read):\n");
+        for (file, error) in &skipped {
+            ctx.warn(format!("Skipped: {error}"));
+            report.push_str(&format!("  {}\n", file.display()));
         }
     }
 
@@ -161,7 +229,7 @@ pub fn rename(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
     for (index, (old, new)) in plan.iter().enumerate() {
         ctx.checkpoint()?;
         ctx.progress(index as f32 / plan.len() as f32, sys::file_name(old));
-        if !claimed.insert(new.clone()) || (new.exists() && !files.contains(new)) {
+        if !claimed.insert(new.clone()) || new.exists() {
             ctx.warn(format!(
                 "{} → {} skipped: the name is already taken.",
                 sys::file_name(old),
@@ -190,37 +258,86 @@ pub fn rename(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
     Ok(outputs)
 }
 
-pub fn hash_file(path: &Path) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
-    let mut file = std::fs::File::open(path)
-        .map_err(|error| format!("could not read {}: {error}", sys::file_name(path)))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; 64 * 1024];
+/// Feed up to `limit` bytes of a file to `update`, checking for cancellation
+/// between chunks.
+fn read_chunks(
+    path: &Path,
+    limit: u64,
+    cancel: &AtomicBool,
+    mut update: impl FnMut(&[u8]),
+) -> Result<(), String> {
+    let failed = |error| format!("could not read {}: {error}", sys::file_name(path));
+    let mut file = std::fs::File::open(path).map_err(failed)?.take(limit);
+    let mut buffer = vec![0u8; limit.min(1024 * 1024) as usize];
     loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|error| format!("could not read {}: {error}", sys::file_name(path)))?;
-        if read == 0 {
-            break;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(CANCELLED.to_owned());
         }
-        hasher.update(&buffer[..read]);
+        match file.read(&mut buffer).map_err(failed)? {
+            0 => return Ok(()),
+            read => update(&buffer[..read]),
+        }
     }
+}
+
+pub fn hash_file(path: &Path, cancel: &AtomicBool) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    read_chunks(path, u64::MAX, cancel, |chunk| hasher.update(chunk))?;
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-pub fn blake_hash(path: &Path) -> Result<blake3::Hash, String> {
-    let mut file = std::fs::File::open(path)
-        .map_err(|error| format!("could not read {}: {error}", sys::file_name(path)))?;
+/// BLAKE3 of the first `limit` bytes.
+pub fn blake_hash(path: &Path, limit: u64, cancel: &AtomicBool) -> Result<blake3::Hash, String> {
     let mut hasher = blake3::Hasher::new();
-    let mut buffer = vec![0u8; 64 * 1024];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|error| format!("could not read {}: {error}", sys::file_name(path)))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
+    read_chunks(path, limit, cancel, |chunk| {
+        hasher.update(chunk);
+    })?;
     Ok(hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filetools_core::ctx::claim_inputs;
+    use filetools_core::options::Options;
+    use filetools_core::sys::Toolchain;
+
+    #[test]
+    fn same_size_different_content_is_not_a_duplicate() {
+        let directory = tempfile::tempdir().unwrap();
+        let write = |name: &str, bytes: &[u8]| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            path
+        };
+        let big = vec![7u8; 200_000];
+        let mut tail = big.clone();
+        *tail.last_mut().unwrap() = 8;
+        let mut files = vec![
+            write("big-a", &big),
+            write("big-b", &big),
+            write("big-tail", &tail),
+            write("small-a", b"abc"),
+            write("small-b", b"abd"),
+        ];
+        files.push(directory.path().join("missing"));
+        let opts = Options::default();
+        let toolchain = Toolchain::default();
+        let cancel = AtomicBool::new(false);
+        let claimed = claim_inputs(&files);
+        let mut emit = |_| {};
+        let out = directory.path().join("out");
+        let mut ctx = Ctx::new(&opts, out, &toolchain, &cancel, &claimed, &mut emit);
+        ctx.workers = 4;
+
+        let report = std::fs::read_to_string(&duplicates(&files, &mut ctx).unwrap()[0]).unwrap();
+        assert!(report.starts_with("1 group · 2 copies"), "{report}");
+        assert!(report.contains("big-a") && report.contains("big-b"));
+        assert!(!report.contains("big-tail") && !report.contains("small-"));
+        assert!(report.contains("Skipped") && report.contains("missing"));
+        // An unreadable file is listed, not fatal.
+        let manifest = std::fs::read_to_string(&checksums(&files, &mut ctx).unwrap()[0]).unwrap();
+        assert!(manifest.contains("# skipped: missing"));
+    }
 }

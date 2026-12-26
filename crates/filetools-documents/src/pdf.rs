@@ -1,7 +1,19 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::AtomicBool;
 
-use filetools_core::{Ctx, sys};
+use filetools_core::options::Options;
+use filetools_core::{Ctx, parallel, sys};
+
+/// `pdfunite` holds every input open, so merge at most this many per call.
+const UNITE_BATCH: usize = 200;
+
+/// Move a finished file from the scratch folder to its real name, so a failed
+/// or cancelled run never leaves (or overwrites with) a partial output.
+pub(crate) fn publish(part: &Path, target: &Path) -> Result<(), String> {
+    std::fs::rename(part, target)
+        .map_err(|error| format!("could not write {}: {error}", target.display()))
+}
 
 pub fn page_count(file: &Path, ctx: &Ctx) -> Result<u32, String> {
     let pdfinfo = ctx.program(ctx.toolchain.pdfinfo.as_deref(), "pdfinfo (poppler)")?;
@@ -79,8 +91,9 @@ pub fn page_selection(range: &str, count: u32) -> Result<Vec<u32>, String> {
 pub fn to_text(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let pdftotext = ctx.program(ctx.toolchain.pdftotext.as_deref(), "pdftotext (poppler)")?;
     let target = ctx.output(file, "txt");
-    sys::ensure_parent(&target)?;
     ctx.checkpoint()?;
+    let temporary = ctx.temp_dir()?;
+    let part = temporary.path().join("text.txt");
 
     // Only a real range needs a page count (and the pdfinfo process behind it).
     let range = ctx.opts.page_range.trim();
@@ -101,15 +114,13 @@ pub fn to_text(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
         // Whole document in one call.
         None => {
             let mut command = text_command(&pdftotext, ctx.opts.layout);
-            command.arg(file).arg(&target);
+            command.arg(file).arg(&part);
             ctx.run(command)?;
         }
         // pdftotext only takes one consecutive -f/-l window, so a sparse
         // selection is extracted run by run and joined. `1,3` must never widen
         // to `1-3`.
         Some(runs) => {
-            let temporary = tempfile::tempdir()
-                .map_err(|error| format!("could not create a temp folder: {error}"))?;
             let mut combined = Vec::new();
             for (index, &(first, last)) in runs.iter().enumerate() {
                 ctx.checkpoint()?;
@@ -117,7 +128,7 @@ pub fn to_text(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
                     index as f32 / runs.len() as f32,
                     format!("Pages {first}-{last}"),
                 );
-                let part = temporary.path().join(format!("part{index}.txt"));
+                let piece = temporary.path().join(format!("part{index}.txt"));
                 let mut command = text_command(&pdftotext, ctx.opts.layout);
                 command
                     .arg("-f")
@@ -125,23 +136,24 @@ pub fn to_text(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
                     .arg("-l")
                     .arg(last.to_string())
                     .arg(file)
-                    .arg(&part);
+                    .arg(&piece);
                 ctx.run(command)?;
-                let bytes = std::fs::read(&part).map_err(|error| {
+                let bytes = std::fs::read(&piece).map_err(|error| {
                     format!("pdftotext wrote nothing for pages {first}-{last}: {error}")
                 })?;
                 combined.extend_from_slice(&bytes);
             }
-            std::fs::write(&target, &combined)
+            std::fs::write(&part, &combined)
                 .map_err(|error| format!("could not write {}: {error}", target.display()))?;
         }
     }
 
-    if !target.exists() {
+    if !part.exists() {
         return Err(
             "pdftotext wrote nothing. The PDF may have no text layer — try OCR PDF.".to_owned(),
         );
     }
+    publish(&part, &target)?;
     ctx.progress(1.0, "Text extracted");
     ctx.info(format!(
         "{} → {}",
@@ -177,67 +189,84 @@ pub fn to_svg(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let pdftocairo = ctx.program(ctx.toolchain.pdftocairo.as_deref(), "pdftocairo (poppler)")?;
     let count = page_count(file, ctx)?;
     let selection = page_selection(&ctx.opts.page_range, count)?;
-    let mut outputs = Vec::new();
+    let temporary = ctx.temp_dir()?;
+    let cancel = ctx.cancel_flag();
 
-    for (index, page) in selection.iter().enumerate() {
-        ctx.checkpoint()?;
-        ctx.progress(
-            index as f32 / selection.len() as f32,
-            format!("Page {page} of {count}"),
-        );
-        let target = if selection.len() == 1 {
-            ctx.output(file, "svg")
-        } else {
-            ctx.output_suffixed(file, &format!("p{page}"), "svg")
-        };
-        sys::ensure_parent(&target)?;
-        let mut command = sys::command(&pdftocairo);
-        command
-            .arg("-svg")
-            .arg("-f")
-            .arg(page.to_string())
-            .arg("-l")
-            .arg(page.to_string())
-            .arg(file)
-            .arg(&target);
-        ctx.run(command)?;
-        if target.exists() {
-            outputs.push(target);
+    let parts = parallel(
+        &selection,
+        ctx.workers,
+        cancel,
+        |_, &page| {
+            let part = temporary.path().join(format!("page{page}.svg"));
+            let mut command = sys::command(&pdftocairo);
+            command
+                .arg("-svg")
+                .arg("-f")
+                .arg(page.to_string())
+                .arg("-l")
+                .arg(page.to_string())
+                .arg(file)
+                .arg(&part);
+            sys::run_capture_with_cancel(command, cancel)?;
+            Ok(part)
+        },
+        |done| {
+            ctx.progress(
+                done as f32 / selection.len() as f32,
+                format!("{done} of {} pages", selection.len()),
+            )
+        },
+    )?;
+
+    let mut outputs = Vec::new();
+    for (&page, part) in selection.iter().zip(&parts) {
+        if !part.exists() {
+            continue;
         }
+        let target = page_target(ctx, file, page, selection.len(), "svg");
+        publish(part, &target)?;
+        outputs.push(target);
     }
 
     ctx.progress(1.0, "SVGs written");
     Ok(outputs)
 }
 
+fn page_target(ctx: &Ctx, file: &Path, page: u32, pages: usize, extension: &str) -> PathBuf {
+    if pages == 1 {
+        ctx.output(file, extension)
+    } else {
+        ctx.output_suffixed(file, &format!("p{page}"), extension)
+    }
+}
+
 pub fn to_images(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let pdftoppm = ctx.program(ctx.toolchain.pdftoppm.as_deref(), "pdftoppm (poppler)")?;
     let count = page_count(file, ctx)?;
     let selection = page_selection(&ctx.opts.page_range, count)?;
-    let jpeg = matches!(
-        ctx.opts.image_format,
-        filetools_core::options::OutFormat::Jpeg
-    );
+    let opts = ctx.opts;
+    let jpeg = matches!(opts.image_format, filetools_core::options::OutFormat::Jpeg);
     let extension = if jpeg { "jpg" } else { "png" };
-    let temporary =
-        tempfile::tempdir().map_err(|error| format!("could not create a temp folder: {error}"))?;
-    let mut outputs = Vec::new();
+    let temporary = ctx.temp_dir()?;
+    let cancel = ctx.cancel_flag();
 
-    for (index, page) in selection.iter().enumerate() {
-        ctx.checkpoint()?;
-        ctx.progress(
-            index as f32 / selection.len() as f32,
-            format!("Page {page} of {count}"),
-        );
-        let rendered = render_page(ctx, &pdftoppm, file, *page, jpeg, temporary.path())?;
-        let target = if selection.len() == 1 {
-            ctx.output(file, extension)
-        } else {
-            ctx.output_suffixed(file, &format!("p{page}"), extension)
-        };
-        sys::ensure_parent(&target)?;
-        std::fs::copy(&rendered, &target)
-            .map_err(|error| format!("could not write {}: {error}", target.display()))?;
+    let rendered = parallel(
+        &selection,
+        ctx.workers,
+        cancel,
+        |_, &page| render_page(opts, cancel, &pdftoppm, file, page, jpeg, temporary.path()),
+        |done| {
+            ctx.progress(
+                done as f32 / selection.len() as f32,
+                format!("{done} of {} pages", selection.len()),
+            )
+        },
+    )?;
+
+    let mut outputs = Vec::new();
+    for (&page, image) in selection.iter().zip(&rendered) {
+        let target = page_target(ctx, file, page, selection.len(), extension);
+        publish(image, &target)?;
         outputs.push(target);
     }
 
@@ -246,44 +275,76 @@ pub fn to_images(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
 }
 
 fn render_page(
-    ctx: &Ctx,
+    opts: &Options,
+    cancel: &AtomicBool,
     pdftoppm: &Path,
     source: &Path,
     page: u32,
     jpeg: bool,
     directory: &Path,
 ) -> Result<PathBuf, String> {
-    let prefix = directory.join(format!("page{page:04}"));
+    let prefix = directory.join(format!("page{page}"));
     let mut command = sys::command(pdftoppm);
     command
         .arg("-r")
-        .arg(ctx.opts.dpi.clamp(50, 600).to_string())
+        .arg(opts.dpi.clamp(50, 600).to_string())
         .arg("-f")
         .arg(page.to_string())
         .arg("-l")
-        .arg(page.to_string());
+        .arg(page.to_string())
+        .arg("-singlefile");
     if jpeg {
         command
             .arg("-jpeg")
             .arg("-jpegopt")
-            .arg(format!("quality={}", ctx.opts.quality.clamp(35, 100)));
+            .arg(format!("quality={}", opts.quality.clamp(35, 100)));
     } else {
         command.arg("-png");
     }
     command.arg(source).arg(&prefix);
-    ctx.run(command)?;
+    sys::run_capture_with_cancel(command, cancel)?;
 
-    let stem = format!("page{page:04}");
-    for entry in std::fs::read_dir(directory)
-        .map_err(|error| format!("could not read the temp folder: {error}"))?
-    {
-        let entry = entry.map_err(|error| format!("could not read the temp folder: {error}"))?;
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with(&stem) {
-            return Ok(entry.path());
-        }
+    let image = prefix.with_extension(if jpeg { "jpg" } else { "png" });
+    if image.exists() {
+        Ok(image)
+    } else {
+        Err(format!("pdftoppm rendered no image for page {page}."))
     }
-    Err(format!("pdftoppm rendered no image for page {page}."))
+}
+
+/// Join `sources` into `target`, in batches so thousands of files do not run
+/// into the open-file limit. Intermediate parts go into `scratch`.
+fn unite(
+    ctx: &Ctx,
+    pdfunite: &Path,
+    sources: &[PathBuf],
+    scratch: &Path,
+    target: &Path,
+) -> Result<(), String> {
+    let join = |inputs: &[PathBuf], output: &Path| {
+        let mut command = sys::command(pdfunite);
+        command.args(inputs).arg(output);
+        ctx.run(command).map(drop)
+    };
+    let mut queue = sources.to_vec();
+    let mut round = 0;
+    while queue.len() > UNITE_BATCH {
+        let mut next = Vec::new();
+        for (index, batch) in queue.chunks(UNITE_BATCH).enumerate() {
+            if let [single] = batch {
+                next.push(single.clone());
+                continue;
+            }
+            let output = scratch.join(format!("unite{round}-{index}.pdf"));
+            join(batch, &output)?;
+            next.push(output);
+        }
+        queue = next;
+        round += 1;
+    }
+    let part = scratch.join("united.pdf");
+    join(&queue, &part)?;
+    publish(&part, target)
 }
 
 pub fn merge(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
@@ -292,14 +353,8 @@ pub fn merge(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     }
     let pdfunite = ctx.program(ctx.toolchain.pdfunite.as_deref(), "pdfunite (poppler)")?;
     let target = ctx.output_suffixed(&files[0], "merged", "pdf");
-    sys::ensure_parent(&target)?;
-
-    let mut command = sys::command(&pdfunite);
-    for file in files {
-        command.arg(file);
-    }
-    command.arg(&target);
-    ctx.run(command)?;
+    let temporary = ctx.temp_dir()?;
+    unite(ctx, &pdfunite, files, temporary.path(), &target)?;
 
     ctx.progress(1.0, "Merged");
     ctx.info(format!(
@@ -316,8 +371,7 @@ pub fn split(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
         "pdfseparate (poppler)",
     )?;
     let count = page_count(file, ctx)?;
-    let temporary =
-        tempfile::tempdir().map_err(|error| format!("could not create a temp folder: {error}"))?;
+    let temporary = ctx.temp_dir()?;
     let pattern = temporary.path().join("page-%d.pdf");
 
     let mut command = sys::command(&pdfseparate);
@@ -344,7 +398,6 @@ pub fn split(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
         } else {
             ctx.output_suffixed(file, &format!("p{first}-{last}"), "pdf")
         };
-        sys::ensure_parent(&name)?;
 
         let sources: Vec<PathBuf> = group
             .iter()
@@ -352,16 +405,10 @@ pub fn split(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
             .collect();
 
         if sources.len() == 1 {
-            std::fs::copy(&sources[0], &name)
-                .map_err(|error| format!("could not write {}: {error}", name.display()))?;
+            publish(&sources[0], &name)?;
         } else {
             let pdfunite = ctx.program(ctx.toolchain.pdfunite.as_deref(), "pdfunite (poppler)")?;
-            let mut command = sys::command(&pdfunite);
-            for source in &sources {
-                command.arg(source);
-            }
-            command.arg(&name);
-            ctx.run(command)?;
+            unite(ctx, &pdfunite, &sources, temporary.path(), &name)?;
         }
         outputs.push(name);
     }
@@ -372,7 +419,6 @@ pub fn split(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
 
 pub fn rotate(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let target = ctx.output(file, "pdf");
-    sys::ensure_parent(&target)?;
     let angle = match ctx.opts.rotation {
         90 | 180 | 270 => ctx.opts.rotation,
         other => return Err(format!("{other}° is not a rotation FileTools supports.")),
@@ -399,9 +445,12 @@ pub fn rotate(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
             dictionary.set("Rotate", next);
         }
     }
+    let temporary = ctx.temp_dir()?;
+    let part = temporary.path().join("rotated.pdf");
     document
-        .save(&target)
+        .save(&part)
         .map_err(|error| format!("could not save {}: {error}", target.display()))?;
+    publish(&part, &target)?;
 
     ctx.progress(1.0, "Rotated");
     ctx.info(format!(
@@ -418,54 +467,58 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let tesseract = ctx.program(ctx.toolchain.tesseract.as_deref(), "Tesseract")?;
     let count = page_count(file, ctx)?;
     let selection = page_selection(&ctx.opts.page_range, count)?;
-    let temporary =
-        tempfile::tempdir().map_err(|error| format!("could not create a temp folder: {error}"))?;
-    let language = if ctx.opts.ocr_lang.trim().is_empty() {
+    let opts = ctx.opts;
+    let temporary = ctx.temp_dir()?;
+    let cancel = ctx.cancel_flag();
+    let language = if opts.ocr_lang.trim().is_empty() {
         "eng".to_owned()
     } else {
-        ctx.opts.ocr_lang.trim().to_owned()
+        opts.ocr_lang.trim().to_owned()
     };
+
+    let pages = parallel(
+        &selection,
+        ctx.workers,
+        cancel,
+        |_, &page| {
+            let image = render_page(opts, cancel, &pdftoppm, file, page, false, temporary.path())?;
+            let base = temporary.path().join(format!("ocr{page}"));
+
+            let mut command = sys::command(&tesseract);
+            // Pages already run in parallel; stop each tesseract from doing so too.
+            command
+                .env("OMP_THREAD_LIMIT", "1")
+                .arg(&image)
+                .arg(&base)
+                .arg("-l")
+                .arg(&language)
+                .arg("--psm")
+                .arg(opts.ocr_psm.clamp(0, 13).to_string())
+                .arg("txt");
+            if opts.ocr_pdf {
+                command.arg("pdf");
+            }
+            sys::run_capture_with_cancel(command, cancel)?;
+            let _ = std::fs::remove_file(&image);
+
+            let text = std::fs::read_to_string(base.with_extension("txt")).unwrap_or_default();
+            let pdf = Some(base.with_extension("pdf")).filter(|pdf| opts.ocr_pdf && pdf.exists());
+            Ok((text, pdf))
+        },
+        |done| {
+            ctx.progress(
+                done as f32 / selection.len() as f32,
+                format!("Read {done} of {} pages", selection.len()),
+            )
+        },
+    )?;
 
     let mut text = String::new();
     let mut page_pdfs = Vec::new();
-
-    for (index, page) in selection.iter().enumerate() {
-        ctx.checkpoint()?;
-        ctx.progress(
-            index as f32 / selection.len() as f32,
-            format!("Reading page {page} of {count}"),
-        );
-
-        let image = render_page(ctx, &pdftoppm, file, *page, false, temporary.path())?;
-        let base = temporary.path().join(format!("ocr{page:04}"));
-
-        let mut command = sys::command(&tesseract);
-        command
-            .arg(&image)
-            .arg(&base)
-            .arg("-l")
-            .arg(&language)
-            .arg("--psm")
-            .arg(ctx.opts.ocr_psm.clamp(0, 13).to_string());
-        if ctx.opts.ocr_pdf {
-            command.arg("txt").arg("pdf");
-        } else {
-            command.arg("txt");
-        }
-        ctx.run(command)?;
-
-        let _ = std::fs::remove_file(&image);
-
-        let page_text = std::fs::read_to_string(base.with_extension("txt")).unwrap_or_default();
+    for (page_text, page_pdf) in pages {
         text.push_str(page_text.trim_end());
         text.push_str("\n\n");
-
-        if ctx.opts.ocr_pdf {
-            let page_pdf = base.with_extension("pdf");
-            if page_pdf.exists() {
-                page_pdfs.push(page_pdf);
-            }
-        }
+        page_pdfs.extend(page_pdf);
     }
 
     let mut outputs = Vec::new();
@@ -478,18 +531,11 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
 
     if ctx.opts.ocr_pdf && !page_pdfs.is_empty() {
         let pdf_target = ctx.output_suffixed(file, "ocr", "pdf");
-        sys::ensure_parent(&pdf_target)?;
         if page_pdfs.len() == 1 {
-            std::fs::copy(&page_pdfs[0], &pdf_target)
-                .map_err(|error| format!("could not write {}: {error}", pdf_target.display()))?;
+            publish(&page_pdfs[0], &pdf_target)?;
         } else {
             let pdfunite = ctx.program(ctx.toolchain.pdfunite.as_deref(), "pdfunite (poppler)")?;
-            let mut command = sys::command(&pdfunite);
-            for page_pdf in &page_pdfs {
-                command.arg(page_pdf);
-            }
-            command.arg(&pdf_target);
-            ctx.run(command)?;
+            unite(ctx, &pdfunite, &page_pdfs, temporary.path(), &pdf_target)?;
         }
         outputs.push(pdf_target);
     }
@@ -502,4 +548,129 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
         if selection.len() == 1 { "" } else { "s" }
     ));
     Ok(outputs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filetools_core::ctx::claim_inputs;
+    use filetools_core::sys::Toolchain;
+    use lopdf::content::{Content, Operation};
+    use lopdf::{Document, Object, Stream, dictionary};
+
+    /// A PDF whose page N reads "PAGE N".
+    fn numbered_pdf(path: &Path, pages: u32) {
+        let mut document = Document::with_version("1.5");
+        let tree = document.new_object_id();
+        let font = document.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        });
+        let mut kids: Vec<Object> = Vec::new();
+        for page in 1..=pages {
+            let content = Content {
+                operations: vec![
+                    Operation::new("BT", vec![]),
+                    Operation::new("Tf", vec!["F1".into(), 36.into()]),
+                    Operation::new("Td", vec![40.into(), 100.into()]),
+                    Operation::new("Tj", vec![Object::string_literal(format!("PAGE {page}"))]),
+                    Operation::new("ET", vec![]),
+                ],
+            };
+            let stream =
+                document.add_object(Stream::new(dictionary! {}, content.encode().unwrap()));
+            let id = document.add_object(dictionary! {
+                "Type" => "Page", "Parent" => tree, "Contents" => stream,
+                "MediaBox" => vec![0.into(), 0.into(), 300.into(), 200.into()],
+                "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+            });
+            kids.push(id.into());
+        }
+        document.objects.insert(
+            tree,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Count" => pages, "Kids" => kids,
+            }),
+        );
+        let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+        document.trailer.set("Root", catalog);
+        document.save(path).unwrap();
+    }
+
+    fn run<R>(out: &Path, opts: &Options, test: impl FnOnce(&mut Ctx) -> R) -> R {
+        let toolchain = Toolchain::detect();
+        let cancel = AtomicBool::new(false);
+        let claimed = claim_inputs(&[]);
+        let mut emit = |_| {};
+        let mut ctx = Ctx::new(
+            opts,
+            out.to_path_buf(),
+            &toolchain,
+            &cancel,
+            &claimed,
+            &mut emit,
+        );
+        ctx.workers = 4;
+        test(&mut ctx)
+    }
+
+    #[test]
+    fn parallel_pages_keep_their_order() {
+        let tools = Toolchain::detect();
+        if !tools.has_poppler() || tools.tesseract.is_none() || tools.pdfunite.is_none() {
+            eprintln!("skipped: needs poppler and tesseract");
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let input = directory.path().join("book.pdf");
+        numbered_pdf(&input, 30);
+        let opts = Options {
+            dpi: 100,
+            ..Options::default()
+        };
+        let out = directory.path().join("out");
+
+        let images = run(&out, &opts, |ctx| to_images(&input, ctx)).unwrap();
+        let names: Vec<_> = images.iter().map(|path| sys::file_name(path)).collect();
+        let expected: Vec<_> = (1..=30).map(|page| format!("book-p{page}.png")).collect();
+        assert_eq!(names, expected);
+
+        let outputs = run(&out, &opts, |ctx| ocr(&input, ctx)).unwrap();
+        let text = std::fs::read_to_string(&outputs[0]).unwrap();
+        let read: Vec<u32> = text
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("PAGE ")?.parse().ok())
+            .collect();
+        assert_eq!(read, (1..=30).collect::<Vec<_>>());
+        assert_eq!(Document::load(&outputs[1]).unwrap().get_pages().len(), 30);
+        // No scratch folder left behind.
+        assert!(std::fs::read_dir(&out).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with('.')
+        }));
+    }
+
+    #[test]
+    fn unites_more_files_than_one_batch() {
+        if Toolchain::detect().pdfunite.is_none() {
+            eprintln!("skipped: needs pdfunite");
+            return;
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let first = directory.path().join("one.pdf");
+        numbered_pdf(&first, 1);
+        let files: Vec<PathBuf> = (0..450)
+            .map(|index| {
+                let path = directory.path().join(format!("{index}.pdf"));
+                std::fs::copy(&first, &path).unwrap();
+                path
+            })
+            .collect();
+        let out = directory.path().join("out");
+
+        let merged = run(&out, &Options::default(), |ctx| merge(&files, ctx)).unwrap();
+        assert_eq!(Document::load(&merged[0]).unwrap().get_pages().len(), 450);
+    }
 }

@@ -24,7 +24,11 @@ pub fn read_text(path: &Path) -> Result<(String, String), String> {
             sys::file_name(path)
         ));
     }
-    Ok(decode(&bytes))
+    // Valid UTF-8 (the common case) is moved, not copied.
+    Ok(match String::from_utf8(bytes) {
+        Ok(text) => (text, "UTF-8".to_owned()),
+        Err(error) => decode(error.as_bytes()),
+    })
 }
 
 pub fn to_utf8(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
@@ -100,7 +104,7 @@ pub fn find_replace(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
         for m in matches.iter().take(3) {
             let line_number = text[..m.start()].matches('\n').count() + 1;
             let line = text.lines().nth(line_number - 1).unwrap_or("").trim();
-            let excerpt = if line.len() > 96 { &line[..96] } else { line };
+            let excerpt: String = line.chars().take(96).collect();
             ctx.note(format!("{name}:{line_number}: {excerpt}"));
         }
         let more = matches.len().saturating_sub(3);
@@ -140,4 +144,39 @@ pub fn find_replace(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
         sys::file_name(&target)
     ));
     Ok(vec![target])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use filetools_core::ctx::claim_inputs;
+    use filetools_core::options::Options;
+    use filetools_core::sys::Toolchain;
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn preview_cuts_long_accented_lines_safely() {
+        let directory = tempfile::tempdir().unwrap();
+        let input = directory.path().join("notas.txt");
+        // Byte 96 falls inside an "á".
+        std::fs::write(&input, format!("a{}\n", "á".repeat(100))).unwrap();
+        let opts = Options {
+            find: "á".to_owned(),
+            preview: true,
+            ..Options::default()
+        };
+        let toolchain = Toolchain::default();
+        let cancel = AtomicBool::new(false);
+        let claimed = claim_inputs(&[]);
+        let mut emit = |_| {};
+        let mut ctx = Ctx::new(
+            &opts,
+            directory.path().to_path_buf(),
+            &toolchain,
+            &cancel,
+            &claimed,
+            &mut emit,
+        );
+        assert!(find_replace(&input, &mut ctx).unwrap().is_empty());
+    }
 }

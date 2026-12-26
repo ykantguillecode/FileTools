@@ -112,9 +112,8 @@ impl Run {
             tools::run_one(tool, file, &mut ctx)
         };
         self.logs.extend(logs.iter().cloned());
-        result.unwrap_or_else(|error| {
-            panic!("{} failed: {error}\nlogs: {logs:#?}", tool.meta().name)
-        })
+        result
+            .unwrap_or_else(|error| panic!("{} failed: {error}\nlogs: {logs:#?}", tool.meta().name))
     }
 
     fn group(&mut self, tool: crate::catalog::Tool, files: &[PathBuf], out: &Path) -> Vec<PathBuf> {
@@ -135,9 +134,8 @@ impl Run {
             tools::run_group(tool, files, &mut ctx)
         };
         self.logs.extend(logs.iter().cloned());
-        result.unwrap_or_else(|error| {
-            panic!("{} failed: {error}\nlogs: {logs:#?}", tool.meta().name)
-        })
+        result
+            .unwrap_or_else(|error| panic!("{} failed: {error}\nlogs: {logs:#?}", tool.meta().name))
     }
 }
 
@@ -247,10 +245,7 @@ fn image_tools_produce_files() {
         &png,
         &directory.path().join("converted"),
     );
-    assert_eq!(
-        converted[0].extension().unwrap().to_string_lossy(),
-        "png"
-    );
+    assert_eq!(converted[0].extension().unwrap().to_string_lossy(), "png");
 
     let mut resize_options = Options {
         resize_limit: 200,

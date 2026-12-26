@@ -10,7 +10,13 @@ pub enum Category {
 }
 
 impl Category {
-    pub const ALL: [Self; 5] = [Self::Pdf, Self::Images, Self::Documents, Self::Text, Self::Files];
+    pub const ALL: [Self; 5] = [
+        Self::Pdf,
+        Self::Images,
+        Self::Documents,
+        Self::Text,
+        Self::Files,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -221,8 +227,8 @@ impl Tool {
                 detail: "MarkItDown converts office documents and web pages to Markdown while keeping headings, lists and tables. Good for feeding notes and archives to other tools.",
                 action: "Convert to Markdown",
                 accepts: &[
-                    "docx", "pptx", "xlsx", "xls", "html", "htm", "epub", "csv", "json", "xml", "txt", "md",
-                    "msg", "zip",
+                    "docx", "pptx", "xlsx", "xls", "html", "htm", "epub", "csv", "json", "xml",
+                    "txt", "md", "msg", "zip",
                 ],
                 output: "Markdown (.md)",
                 group: false,

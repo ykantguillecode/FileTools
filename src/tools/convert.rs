@@ -10,7 +10,11 @@ pub fn to_markdown(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
         return Err("MarkItDown found no text. If this is a scan, run OCR PDF first.".to_owned());
     }
     sys::write_text(&target, &text)?;
-    ctx.info(format!("{} → {}", sys::file_name(file), sys::file_name(&target)));
+    ctx.info(format!(
+        "{} → {}",
+        sys::file_name(file),
+        sys::file_name(&target)
+    ));
     Ok(vec![target])
 }
 
@@ -43,10 +47,7 @@ fn run_markitdown(file: &Path, ctx: &mut Ctx) -> Result<String, String> {
 pub fn pdf_to_docx(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let target = ctx.output(file, "docx");
     sys::ensure_parent(&target)?;
-    let mut args: Vec<String> = vec![
-        file.display().to_string(),
-        target.display().to_string(),
-    ];
+    let mut args: Vec<String> = vec![file.display().to_string(), target.display().to_string()];
     // Only a real range needs a page count (and the pdfinfo process behind it).
     let range = ctx.opts.page_range.trim();
     if !range.is_empty() {
@@ -58,7 +59,8 @@ pub fn pdf_to_docx(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     }
 
     ctx.checkpoint()?;
-    if let Err(error) = run_python_script("pdf_to_docx.py", PDF_DOCX_SCRIPT, &["pdf2docx"], &args, ctx)
+    if let Err(error) =
+        run_python_script("pdf_to_docx.py", PDF_DOCX_SCRIPT, &["pdf2docx"], &args, ctx)
     {
         if error == CANCELLED {
             let _ = std::fs::remove_file(&target);
@@ -67,9 +69,16 @@ pub fn pdf_to_docx(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     }
 
     if !target.exists() {
-        return Err("pdf2docx did not produce a document. The PDF may be damaged or password protected.".to_owned());
+        return Err(
+            "pdf2docx did not produce a document. The PDF may be damaged or password protected."
+                .to_owned(),
+        );
     }
-    ctx.info(format!("{} → {}", sys::file_name(file), sys::file_name(&target)));
+    ctx.info(format!(
+        "{} → {}",
+        sys::file_name(file),
+        sys::file_name(&target)
+    ));
     Ok(vec![target])
 }
 
@@ -77,7 +86,9 @@ pub fn pdf_to_docx(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
 /// `1,3` is rejected rather than silently widening to `1-3`.
 pub fn docx_page_span(selection: &[u32], pages: u32) -> Result<(u32, u32), String> {
     let Some(&first) = selection.first() else {
-        return Err(format!("That page range selects nothing in a {pages}-page PDF."));
+        return Err(format!(
+            "That page range selects nothing in a {pages}-page PDF."
+        ));
     };
     let last = selection[selection.len() - 1];
     if selection.windows(2).any(|pair| pair[1] != pair[0] + 1) {
@@ -106,7 +117,13 @@ pub fn images_to_pdf(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, S
         );
     }
 
-    run_python_script("images_to_pdf.py", IMAGES_TO_PDF_SCRIPT, &["pymupdf"], &args, ctx)?;
+    run_python_script(
+        "images_to_pdf.py",
+        IMAGES_TO_PDF_SCRIPT,
+        &["pymupdf"],
+        &args,
+        ctx,
+    )?;
 
     if !target.exists() {
         return Err("The PDF was not created. Check that every image can be opened.".to_owned());

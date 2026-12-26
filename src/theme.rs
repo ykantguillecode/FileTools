@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
-use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Theme, ThemePreference, Visuals};
+use egui::{
+    Color32, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle, Theme,
+    ThemePreference, Visuals,
+};
 
 pub const ACCENT: Color32 = Color32::from_rgb(0x35, 0x65, 0xd8);
 const DARK_BORDER: Color32 = Color32::from_rgb(0x2b, 0x30, 0x39);
@@ -42,7 +45,11 @@ fn font_definitions() -> FontDefinitions {
 }
 
 fn apply(style: &mut egui::Style, dark: bool) {
-    let mut visuals = if dark { Visuals::dark() } else { Visuals::light() };
+    let mut visuals = if dark {
+        Visuals::dark()
+    } else {
+        Visuals::light()
+    };
 
     if dark {
         visuals.panel_fill = Color32::from_rgb(0x17, 0x19, 0x1e);
@@ -53,7 +60,8 @@ fn apply(style: &mut egui::Style, dark: bool) {
         visuals.override_text_color = Some(Color32::from_rgb(0xd5, 0xd9, 0xe1));
         visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(0x1d, 0x20, 0x27);
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, DARK_BORDER);
-        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(0x92, 0x99, 0xa6));
+        visuals.widgets.noninteractive.fg_stroke =
+            Stroke::new(1.0, Color32::from_rgb(0x92, 0x99, 0xa6));
         visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0x24, 0x28, 0x31);
         visuals.widgets.inactive.bg_fill = Color32::from_rgb(0x2b, 0x30, 0x3a);
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x33, 0x39, 0x45));
@@ -76,7 +84,8 @@ fn apply(style: &mut egui::Style, dark: bool) {
         visuals.override_text_color = Some(Color32::from_rgb(0x22, 0x24, 0x28));
         visuals.widgets.noninteractive.bg_fill = Color32::from_rgb(0xff, 0xff, 0xff);
         visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, LIGHT_BORDER);
-        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, Color32::from_rgb(0x5d, 0x61, 0x69));
+        visuals.widgets.noninteractive.fg_stroke =
+            Stroke::new(1.0, Color32::from_rgb(0x5d, 0x61, 0x69));
         visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(0xea, 0xe9, 0xe5);
         visuals.widgets.inactive.bg_fill = Color32::from_rgb(0xdf, 0xdd, 0xd8);
         visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, LIGHT_BORDER);
@@ -104,11 +113,23 @@ fn apply(style: &mut egui::Style, dark: bool) {
 
     style.visuals = visuals;
     style.text_styles = [
-        (TextStyle::Heading, FontId::new(21.0, FontFamily::Proportional)),
+        (
+            TextStyle::Heading,
+            FontId::new(21.0, FontFamily::Proportional),
+        ),
         (TextStyle::Body, FontId::new(14.0, FontFamily::Proportional)),
-        (TextStyle::Button, FontId::new(14.0, FontFamily::Proportional)),
-        (TextStyle::Monospace, FontId::new(13.0, FontFamily::Monospace)),
-        (TextStyle::Small, FontId::new(11.5, FontFamily::Proportional)),
+        (
+            TextStyle::Button,
+            FontId::new(14.0, FontFamily::Proportional),
+        ),
+        (
+            TextStyle::Monospace,
+            FontId::new(13.0, FontFamily::Monospace),
+        ),
+        (
+            TextStyle::Small,
+            FontId::new(11.5, FontFamily::Proportional),
+        ),
     ]
     .into();
     style.spacing.item_spacing = egui::vec2(8.0, 6.0);

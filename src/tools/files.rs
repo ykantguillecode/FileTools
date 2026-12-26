@@ -33,7 +33,10 @@ pub fn duplicates(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, Stri
     let mut by_size: HashMap<u64, Vec<PathBuf>> = HashMap::new();
     for file in files {
         if let Ok(metadata) = std::fs::metadata(file) {
-            by_size.entry(metadata.len()).or_default().push(file.clone());
+            by_size
+                .entry(metadata.len())
+                .or_default()
+                .push(file.clone());
         }
     }
 
@@ -53,7 +56,10 @@ pub fn duplicates(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, Stri
                 format!("Comparing {}", sys::file_name(&file)),
             );
             let hash = sys::blake_hash(&file)?;
-            by_hash.entry(hash.to_hex().to_string()).or_default().push(file);
+            by_hash
+                .entry(hash.to_hex().to_string())
+                .or_default()
+                .push(file);
         }
         for (_, copies) in by_hash {
             if copies.len() > 1 {
@@ -120,11 +126,16 @@ pub fn rename(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
 
     let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
     for file in files {
-        let Some(stem) = file.file_stem().map(|stem| stem.to_string_lossy().into_owned()) else {
+        let Some(stem) = file
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+        else {
             continue;
         };
         let new_stem = if ctx.opts.use_regex {
-            regex.replace_all(&stem, ctx.opts.replace.as_str()).into_owned()
+            regex
+                .replace_all(&stem, ctx.opts.replace.as_str())
+                .into_owned()
         } else {
             stem.replace(&ctx.opts.find, &ctx.opts.replace)
         };
@@ -164,12 +175,8 @@ pub fn rename(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
         if ctx.opts.preview {
             ctx.info(format!("{} → {}", sys::file_name(old), sys::file_name(new)));
         } else {
-            std::fs::rename(old, new).map_err(|error| {
-                format!(
-                    "could not rename {}: {error}",
-                    sys::file_name(old)
-                )
-            })?;
+            std::fs::rename(old, new)
+                .map_err(|error| format!("could not rename {}: {error}", sys::file_name(old)))?;
             outputs.push(new.clone());
             ctx.info(format!("{} → {}", sys::file_name(old), sys::file_name(new)));
         }

@@ -89,7 +89,10 @@ impl Toolchain {
 
         match tool {
             Tool::PdfToMarkdown | Tool::DocToMarkdown => {
-                need(self.markitdown.is_some() || self.python.is_some(), "MarkItDown");
+                need(
+                    self.markitdown.is_some() || self.python.is_some(),
+                    "MarkItDown",
+                );
             }
             Tool::PdfToText => need(self.pdftotext.is_some(), "pdftotext (poppler)"),
             Tool::PdfToSvg => need(self.pdftocairo.is_some(), "pdftocairo (poppler)"),
@@ -149,7 +152,9 @@ fn list_tesseract_langs(tesseract: &Path) -> Vec<String> {
     text.lines()
         .skip(1)
         .map(str::trim)
-        .filter(|line| !line.is_empty() && line.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|line| {
+            !line.is_empty() && line.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+        })
         .map(str::to_owned)
         .collect()
 }
@@ -225,8 +230,12 @@ pub fn run_capture_with_cancel(
         }
     };
 
-    let stdout = stdout.and_then(|handle| handle.join().ok()).unwrap_or_default();
-    let stderr = stderr.and_then(|handle| handle.join().ok()).unwrap_or_default();
+    let stdout = stdout
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    let stderr = stderr
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
     let stdout = String::from_utf8_lossy(&stdout).into_owned();
     let stderr = String::from_utf8_lossy(&stderr).into_owned();
 
@@ -295,7 +304,9 @@ pub fn unique_path(path: PathBuf, overwrite: bool) -> PathBuf {
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_else(|| "output".to_owned());
-    let extension = path.extension().map(|ext| ext.to_string_lossy().into_owned());
+    let extension = path
+        .extension()
+        .map(|ext| ext.to_string_lossy().into_owned());
     for index in 2..1000 {
         let name = match &extension {
             Some(ext) => format!("{stem} ({index}).{ext}"),
@@ -321,7 +332,8 @@ pub fn ensure_parent(path: &Path) -> Result<(), String> {
 
 pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
     ensure_parent(path)?;
-    std::fs::write(path, text).map_err(|error| format!("could not write {}: {error}", path.display()))
+    std::fs::write(path, text)
+        .map_err(|error| format!("could not write {}: {error}", path.display()))
 }
 
 /// Decode bytes as UTF-8 when possible, otherwise ask chardetng for the most
@@ -338,9 +350,13 @@ pub fn decode(bytes: &[u8]) -> (String, String) {
 }
 
 pub fn read_text(path: &Path) -> Result<(String, String), String> {
-    let bytes = std::fs::read(path).map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    let bytes = std::fs::read(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
     if bytes.iter().take(4096).any(|byte| *byte == 0) {
-        return Err(format!("{} does not look like a text file", file_name(path)));
+        return Err(format!(
+            "{} does not look like a text file",
+            file_name(path)
+        ));
     }
     Ok(decode(&bytes))
 }
@@ -349,15 +365,17 @@ pub fn reveal(path: &Path) {
     let target = if path.is_dir() {
         path.to_path_buf()
     } else {
-        path.parent().map(Path::to_path_buf).unwrap_or_else(|| path.to_path_buf())
+        path.parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| path.to_path_buf())
     };
     let _ = opener::open(target);
 }
 
 pub fn hash_file(path: &Path) -> Result<String, String> {
     use sha2::{Digest, Sha256};
-    let mut file =
-        std::fs::File::open(path).map_err(|error| format!("could not read {}: {error}", file_name(path)))?;
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("could not read {}: {error}", file_name(path)))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
@@ -373,8 +391,8 @@ pub fn hash_file(path: &Path) -> Result<String, String> {
 }
 
 pub fn blake_hash(path: &Path) -> Result<blake3::Hash, String> {
-    let mut file =
-        std::fs::File::open(path).map_err(|error| format!("could not read {}: {error}", file_name(path)))?;
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("could not read {}: {error}", file_name(path)))?;
     let mut hasher = blake3::Hasher::new();
     let mut buffer = vec![0u8; 64 * 1024];
     loop {

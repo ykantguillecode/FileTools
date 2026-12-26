@@ -69,7 +69,9 @@ pub fn page_selection(range: &str, count: u32) -> Result<Vec<u32>, String> {
     pages.sort_unstable();
     pages.dedup();
     if pages.is_empty() {
-        Err(format!("That page range selects nothing in a {count}-page PDF."))
+        Err(format!(
+            "That page range selects nothing in a {count}-page PDF."
+        ))
     } else {
         Ok(pages)
     }
@@ -137,10 +139,16 @@ pub fn to_text(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     }
 
     if !target.exists() {
-        return Err("pdftotext wrote nothing. The PDF may have no text layer — try OCR PDF.".to_owned());
+        return Err(
+            "pdftotext wrote nothing. The PDF may have no text layer — try OCR PDF.".to_owned(),
+        );
     }
     ctx.progress(1.0, "Text extracted");
-    ctx.info(format!("{} → {}", sys::file_name(file), sys::file_name(&target)));
+    ctx.info(format!(
+        "{} → {}",
+        sys::file_name(file),
+        sys::file_name(&target)
+    ));
     Ok(vec![target])
 }
 
@@ -209,7 +217,8 @@ pub fn to_images(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let selection = page_selection(&ctx.opts.page_range, count)?;
     let jpeg = matches!(ctx.opts.image_format, crate::options::OutFormat::Jpeg);
     let extension = if jpeg { "jpg" } else { "png" };
-    let temporary = tempfile::tempdir().map_err(|error| format!("could not create a temp folder: {error}"))?;
+    let temporary =
+        tempfile::tempdir().map_err(|error| format!("could not create a temp folder: {error}"))?;
     let mut outputs = Vec::new();
 
     for (index, page) in selection.iter().enumerate() {
@@ -233,9 +242,8 @@ pub fn to_images(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
             ctx.output_suffixed(file, &format!("p{page}"), extension)
         };
         sys::ensure_parent(&target)?;
-        std::fs::copy(&rendered, &target).map_err(|error| {
-            format!("could not write {}: {error}", target.display())
-        })?;
+        std::fs::copy(&rendered, &target)
+            .map_err(|error| format!("could not write {}: {error}", target.display()))?;
         outputs.push(target);
     }
 
@@ -310,9 +318,13 @@ pub fn merge(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
 }
 
 pub fn split(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    let pdfseparate = ctx.program(ctx.toolchain.pdfseparate.as_deref(), "pdfseparate (poppler)")?;
+    let pdfseparate = ctx.program(
+        ctx.toolchain.pdfseparate.as_deref(),
+        "pdfseparate (poppler)",
+    )?;
     let count = page_count(file, ctx)?;
-    let temporary = tempfile::tempdir().map_err(|error| format!("could not create a temp folder: {error}"))?;
+    let temporary =
+        tempfile::tempdir().map_err(|error| format!("could not create a temp folder: {error}"))?;
     let pattern = temporary.path().join("page-%d.pdf");
 
     let mut command = sys::command(&pdfseparate);
@@ -377,7 +389,9 @@ pub fn rotate(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
         .map_err(|error| format!("could not open {}: {error}", sys::file_name(file)))?;
     let pages = document.get_pages();
     for (_, page_id) in pages {
-        let Ok(dictionary) = document.get_object_mut(page_id).and_then(|object| object.as_dict_mut())
+        let Ok(dictionary) = document
+            .get_object_mut(page_id)
+            .and_then(|object| object.as_dict_mut())
         else {
             continue;
         };
@@ -411,7 +425,8 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let tesseract = ctx.program(ctx.toolchain.tesseract.as_deref(), "Tesseract")?;
     let count = page_count(file, ctx)?;
     let selection = page_selection(&ctx.opts.page_range, count)?;
-    let temporary = tempfile::tempdir().map_err(|error| format!("could not create a temp folder: {error}"))?;
+    let temporary =
+        tempfile::tempdir().map_err(|error| format!("could not create a temp folder: {error}"))?;
     let language = if ctx.opts.ocr_lang.trim().is_empty() {
         "eng".to_owned()
     } else {
@@ -428,7 +443,15 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
             format!("Reading page {page} of {count}"),
         );
 
-        let image = render_page(&pdftoppm, file, *page, ctx.opts.dpi, false, 100, temporary.path())?;
+        let image = render_page(
+            &pdftoppm,
+            file,
+            *page,
+            ctx.opts.dpi,
+            false,
+            100,
+            temporary.path(),
+        )?;
         let base = temporary.path().join(format!("ocr{page:04}"));
 
         let mut command = sys::command(&tesseract);

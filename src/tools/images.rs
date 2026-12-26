@@ -1,9 +1,9 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use image::{DynamicImage, ImageFormat};
 use crate::sys;
 use crate::tools::Ctx;
+use image::{DynamicImage, ImageFormat};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Format {

@@ -8,7 +8,11 @@ pub fn to_utf8(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let target = ctx.output_suffixed(file, "utf8", "txt");
     sys::write_text(&target, &text)?;
     let note = if encoding == "UTF-8" {
-        format!("{} was already UTF-8 → {}", sys::file_name(file), sys::file_name(&target))
+        format!(
+            "{} was already UTF-8 → {}",
+            sys::file_name(file),
+            sys::file_name(&target)
+        )
     } else {
         format!(
             "{} ({encoding}) → {} (UTF-8)",
@@ -90,7 +94,9 @@ pub fn find_replace(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
     }
 
     let replaced = if ctx.opts.use_regex {
-        regex.replace_all(&text, ctx.opts.replace.as_str()).into_owned()
+        regex
+            .replace_all(&text, ctx.opts.replace.as_str())
+            .into_owned()
     } else {
         regex
             .replace_all(&text, regex::NoExpand(&ctx.opts.replace))

@@ -283,11 +283,7 @@ impl FileToolsApp {
 
         for event in events {
             match event {
-                Event::FileStart {
-                    index,
-                    total,
-                    name,
-                } => {
+                Event::FileStart { index, total, name } => {
                     if let Some(job) = &mut self.job {
                         job.file_index = index;
                         job.file_total = total;
@@ -317,7 +313,11 @@ impl FileToolsApp {
                         format!("Finished {ok} file{}, {failed} failed.", plural(ok))
                     };
                     self.status = message.clone();
-                    let level = if failed == 0 { Level::Info } else { Level::Warn };
+                    let level = if failed == 0 {
+                        Level::Info
+                    } else {
+                        Level::Warn
+                    };
                     self.push_log(level, message);
                     self.save_config();
                 }
@@ -423,10 +423,7 @@ impl FileToolsApp {
         if added > 0 {
             self.push_log(
                 Level::Note,
-                format!(
-                    "Added {added} file{}",
-                    if added == 1 { "" } else { "s" }
-                ),
+                format!("Added {added} file{}", if added == 1 { "" } else { "s" }),
             );
             self.status = format!("Added {added} file{}.", plural(added));
         }
@@ -539,86 +536,83 @@ impl FileToolsApp {
     }
 
     fn menus(&mut self, ui: &mut egui::Ui) {
-                ui.menu_button("File", |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new("Add files…")
-                                .shortcut_text(ui.ctx().format_shortcut(&ADD_FILES)),
-                        )
-                        .clicked()
-                    {
-                        ui.close();
-                        self.pick_files();
-                    }
-                    if ui.button("Add folder…").clicked() {
-                        ui.close();
-                        self.pick_folder();
-                    }
-                    let has_files = !self.inputs.is_empty();
-                    if ui
-                        .add_enabled(has_files, egui::Button::new("Clear file list"))
-                        .clicked()
-                    {
-                        self.inputs.clear();
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("Open notes folder").clicked() {
-                        sys::reveal(&self.notes.dir);
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui.button("Quit").clicked() {
-                        ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
-                    }
-                });
+        ui.menu_button("File", |ui| {
+            if ui
+                .add(
+                    egui::Button::new("Add files…")
+                        .shortcut_text(ui.ctx().format_shortcut(&ADD_FILES)),
+                )
+                .clicked()
+            {
+                ui.close();
+                self.pick_files();
+            }
+            if ui.button("Add folder…").clicked() {
+                ui.close();
+                self.pick_folder();
+            }
+            let has_files = !self.inputs.is_empty();
+            if ui
+                .add_enabled(has_files, egui::Button::new("Clear file list"))
+                .clicked()
+            {
+                self.inputs.clear();
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Open notes folder").clicked() {
+                sys::reveal(&self.notes.dir);
+                ui.close();
+            }
+            ui.separator();
+            if ui.button("Quit").clicked() {
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        });
 
-                ui.menu_button("Tools", |ui| {
-                    for category in Category::ALL {
-                        ui.menu_button(category.label(), |ui| {
-                            for tool in Tool::ALL
-                                .iter()
-                                .filter(|tool| tool.category() == category)
-                            {
-                                let selected = self.section == Section::Tool(*tool);
-                                if ui.selectable_label(selected, tool.meta().name).clicked() {
-                                    self.select_tool(*tool);
-                                    ui.close();
-                                }
-                            }
-                        });
-                    }
-                    ui.separator();
-                    if ui
-                        .selectable_label(matches!(self.section, Section::Notes), "Notes")
-                        .clicked()
-                    {
-                        self.notes.refresh();
-                        self.section = Section::Notes;
-                        self.save_config();
-                        ui.close();
-                    }
-                });
-
-                ui.menu_button("View", |ui| {
-                    for choice in [ThemeChoice::System, ThemeChoice::Dark, ThemeChoice::Light] {
-                        if ui
-                            .selectable_label(self.theme == choice, choice.label())
-                            .clicked()
-                        {
-                            let ctx = ui.ctx().clone();
-                            self.set_theme(&ctx, choice);
+        ui.menu_button("Tools", |ui| {
+            for category in Category::ALL {
+                ui.menu_button(category.label(), |ui| {
+                    for tool in Tool::ALL.iter().filter(|tool| tool.category() == category) {
+                        let selected = self.section == Section::Tool(*tool);
+                        if ui.selectable_label(selected, tool.meta().name).clicked() {
+                            self.select_tool(*tool);
                             ui.close();
                         }
                     }
                 });
+            }
+            ui.separator();
+            if ui
+                .selectable_label(matches!(self.section, Section::Notes), "Notes")
+                .clicked()
+            {
+                self.notes.refresh();
+                self.section = Section::Notes;
+                self.save_config();
+                ui.close();
+            }
+        });
 
-                ui.menu_button("Help", |ui| {
-                    if ui.button("About FileTools").clicked() {
-                        self.about = true;
-                        ui.close();
-                    }
-                });
+        ui.menu_button("View", |ui| {
+            for choice in [ThemeChoice::System, ThemeChoice::Dark, ThemeChoice::Light] {
+                if ui
+                    .selectable_label(self.theme == choice, choice.label())
+                    .clicked()
+                {
+                    let ctx = ui.ctx().clone();
+                    self.set_theme(&ctx, choice);
+                    ui.close();
+                }
+            }
+        });
+
+        ui.menu_button("Help", |ui| {
+            if ui.button("About FileTools").clicked() {
+                self.about = true;
+                ui.close();
+            }
+        });
     }
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
@@ -633,43 +627,43 @@ impl FileToolsApp {
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                if let Some(job) = &self.job {
-                    ui.add(egui::Spinner::new().size(13.0));
-                    ui.label(
-                        RichText::new(format!("{} · {}", job.label, job.elapsed()))
-                            .size(12.0)
-                            .color(ui.visuals().weak_text_color()),
-                    );
-                    ui.add_space(6.0);
-                    ui.add(
-                        egui::ProgressBar::new(job.overall())
-                            .desired_width(170.0)
-                            .show_percentage(),
-                    );
-                    if ui.small_button("Cancel").clicked() {
-                        job.cancel();
+                    if let Some(job) = &self.job {
+                        ui.add(egui::Spinner::new().size(13.0));
+                        ui.label(
+                            RichText::new(format!("{} · {}", job.label, job.elapsed()))
+                                .size(12.0)
+                                .color(ui.visuals().weak_text_color()),
+                        );
+                        ui.add_space(6.0);
+                        ui.add(
+                            egui::ProgressBar::new(job.overall())
+                                .desired_width(170.0)
+                                .show_percentage(),
+                        );
+                        if ui.small_button("Cancel").clicked() {
+                            job.cancel();
+                        }
+                    } else {
+                        widgets::small_muted(ui, &self.status);
                     }
-                } else {
-                    widgets::small_muted(ui, &self.status);
-                }
 
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    for (name, ready) in self.backend_chips().into_iter().rev() {
-                        let color = if ready {
-                            ui.visuals().weak_text_color()
-                        } else {
-                            ui.visuals().error_fg_color
-                        };
-                        ui.label(RichText::new(name).size(11.0).color(color))
-                            .on_hover_text(if ready {
-                                "Available on this computer"
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        for (name, ready) in self.backend_chips().into_iter().rev() {
+                            let color = if ready {
+                                ui.visuals().weak_text_color()
                             } else {
-                                "Not found — this tool cannot run yet"
-                            });
-                    }
+                                ui.visuals().error_fg_color
+                            };
+                            ui.label(RichText::new(name).size(11.0).color(color))
+                                .on_hover_text(if ready {
+                                    "Available on this computer"
+                                } else {
+                                    "Not found — this tool cannot run yet"
+                                });
+                        }
+                    });
                 });
             });
-        });
     }
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
@@ -705,9 +699,7 @@ impl FileToolsApp {
 
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .scroll_bar_visibility(
-                        egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
-                    )
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                     .id_salt("sidebar_scroll")
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
@@ -722,9 +714,8 @@ impl FileToolsApp {
                                         .color(ui.visuals().weak_text_color()),
                                 );
                                 ui.add_space(1.0);
-                                for tool in Tool::ALL
-                                    .iter()
-                                    .filter(|tool| tool.category() == category)
+                                for tool in
+                                    Tool::ALL.iter().filter(|tool| tool.category() == category)
                                 {
                                     self.tool_row(ui, *tool);
                                 }
@@ -733,7 +724,13 @@ impl FileToolsApp {
                             let mut matches = 0;
                             for tool in Tool::ALL {
                                 let meta = tool.meta();
-                                let haystack = format!("{} {} {}", meta.name, meta.blurb, meta.category.label()).to_lowercase();
+                                let haystack = format!(
+                                    "{} {} {}",
+                                    meta.name,
+                                    meta.blurb,
+                                    meta.category.label()
+                                )
+                                .to_lowercase();
                                 if haystack.contains(&filter) {
                                     self.tool_row(ui, tool);
                                     matches += 1;
@@ -954,7 +951,9 @@ impl FileToolsApp {
             Tool::ImagesToPdf => Some("Each image becomes one A4 page, in the order shown above."),
             Tool::DocToMarkdown => Some("The format is detected from the file extension."),
             Tool::EncodeText => Some("The source encoding is detected for you."),
-            Tool::CleanText => Some("Line endings, trailing spaces and repeated blank lines are normalised."),
+            Tool::CleanText => {
+                Some("Line endings, trailing spaces and repeated blank lines are normalised.")
+            }
             Tool::Checksums => Some("Hashes are written to SHA256SUMS.txt in the output folder."),
             Tool::FindDuplicates => Some("Files are compared by size first, then by content hash."),
             _ => None,
@@ -1196,7 +1195,6 @@ impl FileToolsApp {
                     }
                     ui.end_row();
                 }
-
             });
     }
 
@@ -1229,7 +1227,9 @@ impl FileToolsApp {
         });
 
         if choose
-            && let Some(directory) = rfd::FileDialog::new().set_title("Output folder").pick_folder()
+            && let Some(directory) = rfd::FileDialog::new()
+                .set_title("Output folder")
+                .pick_folder()
         {
             self.opts.output_dir = Some(directory);
         }
@@ -1259,7 +1259,10 @@ impl FileToolsApp {
                     if written == 0 {
                         "No files written".to_owned()
                     } else {
-                        format!("{written} file{} written", if written == 1 { "" } else { "s" })
+                        format!(
+                            "{written} file{} written",
+                            if written == 1 { "" } else { "s" }
+                        )
                     },
                 );
             },
@@ -1273,9 +1276,7 @@ impl FileToolsApp {
             },
         );
 
-        if open_folder
-            && let Some(directory) = self.outputs.last().and_then(|path| path.parent())
-        {
+        if open_folder && let Some(directory) = self.outputs.last().and_then(|path| path.parent()) {
             sys::reveal(directory);
         }
         if clear {
@@ -1514,7 +1515,10 @@ impl FileToolsApp {
                 ui.set_max_width(380.0);
                 ui.label(RichText::new(format!("Delete “{title}”?")).strong());
                 ui.add_space(4.0);
-                widgets::muted(ui, "The note is removed from the notes folder. This cannot be undone.");
+                widgets::muted(
+                    ui,
+                    "The note is removed from the notes folder. This cannot be undone.",
+                );
                 ui.add_space(14.0);
                 let mut close = false;
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1616,8 +1620,6 @@ impl eframe::App for FileToolsApp {
         chrome::window_edges(&ctx);
     }
 }
-
-
 
 fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }

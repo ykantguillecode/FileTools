@@ -58,7 +58,10 @@ impl Notes {
             if path.extension().is_none_or(|extension| extension != "md") {
                 continue;
             }
-            let Some(title) = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()) else {
+            let Some(title) = path
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+            else {
                 continue;
             };
             let modified = entry

@@ -1,11 +1,11 @@
 //! Window chrome for the undecorated window: a draggable title bar, caption
 //! buttons and resizing from the window edges.
 
+use egui::viewport::ResizeDirection;
 use egui::{
     Color32, CornerRadius, PointerButton, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
     ViewportCommand, vec2,
 };
-use egui::viewport::ResizeDirection;
 
 use crate::theme;
 
@@ -18,7 +18,11 @@ const BUTTON_WIDTH: f32 = 38.0;
 pub fn drag(ui: &mut Ui) {
     let rect = ui.max_rect();
     let rect = Rect::from_min_max(rect.min + vec2(EDGE, EDGE), rect.max - vec2(EDGE, 0.0));
-    let response = ui.interact(rect, ui.id().with("title-bar-drag"), Sense::click_and_drag());
+    let response = ui.interact(
+        rect,
+        ui.id().with("title-bar-drag"),
+        Sense::click_and_drag(),
+    );
 
     let maximized = ui.input(|input| input.viewport().maximized.unwrap_or(false));
     if response.drag_started_by(PointerButton::Primary) && !maximized {
@@ -96,10 +100,7 @@ fn caption_button(ui: &mut Ui, button: Caption) -> Response {
     let visuals = ui.visuals();
     let (fill, ink) = match (button, response.hovered()) {
         (Caption::Close, true) => (visuals.error_fg_color, visuals.window_fill),
-        (_, true) => (
-            visuals.widgets.hovered.weak_bg_fill,
-            visuals.text_color(),
-        ),
+        (_, true) => (visuals.widgets.hovered.weak_bg_fill, visuals.text_color()),
         (_, false) => (Color32::TRANSPARENT, visuals.weak_text_color()),
     };
     let painter = ui.painter();
@@ -137,7 +138,11 @@ fn caption_button(ui: &mut Ui, button: Caption) -> Response {
                 vec2(2.0 * half - 2.0, 2.0 * half - 2.0),
             );
             painter.rect_stroke(front, CornerRadius::same(1), stroke, StrokeKind::Inside);
-            painter.hline(center.x - half + 1.0..=center.x + half, center.y - half, stroke);
+            painter.hline(
+                center.x - half + 1.0..=center.x + half,
+                center.y - half,
+                stroke,
+            );
             painter.vline(
                 center.x + half,
                 center.y - half..=center.y + half - 2.0,
@@ -197,9 +202,8 @@ pub fn window_edges(ctx: &egui::Context) {
     // A scroll bar, menu or button under the pointer wins over the resize band.
     // Otherwise the 5 px edge would steal clicks from scrollbars that sit close
     // to the window border.
-    let over_widget = ctx.viewport(|viewport| {
-        viewport.hits.click.is_some() || viewport.hits.drag.is_some()
-    });
+    let over_widget =
+        ctx.viewport(|viewport| viewport.hits.click.is_some() || viewport.hits.drag.is_some());
     if over_widget {
         return;
     }
@@ -292,13 +296,7 @@ mod tests {
         let ctx = egui::Context::default();
         start_drag(&ctx);
         let pos = Pos2::new(450.0, 200.0);
-        let output = run(
-            &ctx,
-            0.2,
-            vec![moved(pos + vec2(40.0, 0.0))],
-            false,
-            drag,
-        );
+        let output = run(&ctx, 0.2, vec![moved(pos + vec2(40.0, 0.0))], false, drag);
         assert!(
             sent(&output, |command| matches!(
                 command,
@@ -335,11 +333,7 @@ mod tests {
         panic!("no maximize command: {:?}", commands(&output));
     }
 
-    fn caption_click(
-        ctx: &egui::Context,
-        pos: Pos2,
-        maximized: bool,
-    ) -> FullOutput {
+    fn caption_click(ctx: &egui::Context, pos: Pos2, maximized: bool) -> FullOutput {
         let rect = Rect::from_min_max(Pos2::new(600.0, 0.0), Pos2::new(900.0, HEIGHT));
         let mut buttons = |ui: &mut Ui| {
             ui.scope_builder(
@@ -371,10 +365,7 @@ mod tests {
         let ctx = egui::Context::default();
         let output = caption_click(&ctx, Pos2::new(881.0, 20.0), false);
         assert!(
-            sent(&output, |command| matches!(
-                command,
-                ViewportCommand::Close
-            )),
+            sent(&output, |command| matches!(command, ViewportCommand::Close)),
             "close: {:?}",
             commands(&output)
         );
@@ -489,7 +480,11 @@ mod tests {
         let pos = Pos2::new(897.0, 300.0);
         let scrollbar = Rect::from_min_max(Pos2::new(878.0, 80.0), Pos2::new(900.0, 540.0));
         let mut widget = |ui: &mut Ui| {
-            ui.interact(scrollbar, Id::new("test-scrollbar"), Sense::click_and_drag());
+            ui.interact(
+                scrollbar,
+                Id::new("test-scrollbar"),
+                Sense::click_and_drag(),
+            );
         };
         run(&ctx, 0.0, vec![moved(pos)], false, &mut widget);
         run(&ctx, 0.1, vec![moved(pos)], false, &mut widget);
@@ -510,8 +505,8 @@ mod tests {
 
 /// Which edge or corner of `rect` a press at `pointer` should resize from.
 fn resize_hit(rect: Rect, pointer: egui::Pos2) -> Option<(ResizeDirection, egui::CursorIcon)> {
-    use egui::CursorIcon as C;
     use ResizeDirection as D;
+    use egui::CursorIcon as C;
 
     let near = |distance: f32| distance < EDGE;
     let corner = |distance: f32| distance < EDGE * 3.0;

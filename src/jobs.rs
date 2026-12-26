@@ -129,7 +129,10 @@ fn run_job(
     }
 
     let out_dir_for = |file: &Path| {
-        opts.output_dir.clone().or_else(|| file.parent().map(Path::to_path_buf)).unwrap_or_else(|| PathBuf::from("."))
+        opts.output_dir
+            .clone()
+            .or_else(|| file.parent().map(Path::to_path_buf))
+            .unwrap_or_else(|| PathBuf::from("."))
     };
 
     if tool.meta().group {
@@ -181,7 +184,10 @@ fn run_job(
                 }
                 Err(error) => {
                     failed += 1;
-                    emit(Event::Log(Level::Error, format!("{}: {error}", file_name(file))));
+                    emit(Event::Log(
+                        Level::Error,
+                        format!("{}: {error}", file_name(file)),
+                    ));
                 }
             }
         }

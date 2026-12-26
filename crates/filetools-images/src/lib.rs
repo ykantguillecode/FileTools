@@ -37,7 +37,7 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
         .arg(&language)
         .arg("--psm")
         .arg(ctx.opts.ocr_psm.clamp(0, 13).to_string());
-    let text = sys::run(command)?;
+    let text = ctx.run(command)?;
 
     if text.trim().is_empty() {
         return Err("Tesseract found no text in this image.".to_owned());
@@ -61,6 +61,7 @@ pub fn convert(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
         filetools_core::options::OutFormat::Png => Format::Png,
         filetools_core::options::OutFormat::Jpeg => Format::Jpeg,
         filetools_core::options::OutFormat::Webp => Format::Webp,
+        other => return Err(format!("{} output is not implemented yet.", other.label())),
     };
 
     let target = ctx.output(file, format.extension());

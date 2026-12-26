@@ -7,7 +7,7 @@ pub fn page_count(file: &Path, ctx: &Ctx) -> Result<u32, String> {
     let pdfinfo = ctx.program(ctx.toolchain.pdfinfo.as_deref(), "pdfinfo (poppler)")?;
     let mut command = sys::command(&pdfinfo);
     command.arg(file);
-    let output = sys::run(command)?;
+    let output = ctx.run(command)?;
     output
         .lines()
         .find_map(|line| line.strip_prefix("Pages:"))
@@ -229,15 +229,7 @@ pub fn to_images(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
             index as f32 / selection.len() as f32,
             format!("Page {page} of {count}"),
         );
-        let rendered = render_page(
-            &pdftoppm,
-            file,
-            *page,
-            ctx.opts.dpi,
-            jpeg,
-            ctx.opts.quality,
-            temporary.path(),
-        )?;
+        let rendered = render_page(ctx, &pdftoppm, file, *page, jpeg, temporary.path())?;
         let target = if selection.len() == 1 {
             ctx.output(file, extension)
         } else {
@@ -254,19 +246,18 @@ pub fn to_images(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
 }
 
 fn render_page(
+    ctx: &Ctx,
     pdftoppm: &Path,
     source: &Path,
     page: u32,
-    dpi: u32,
     jpeg: bool,
-    quality: u8,
     directory: &Path,
 ) -> Result<PathBuf, String> {
     let prefix = directory.join(format!("page{page:04}"));
     let mut command = sys::command(pdftoppm);
     command
         .arg("-r")
-        .arg(dpi.clamp(50, 600).to_string())
+        .arg(ctx.opts.dpi.clamp(50, 600).to_string())
         .arg("-f")
         .arg(page.to_string())
         .arg("-l")
@@ -275,12 +266,12 @@ fn render_page(
         command
             .arg("-jpeg")
             .arg("-jpegopt")
-            .arg(format!("quality={}", quality.clamp(35, 100)));
+            .arg(format!("quality={}", ctx.opts.quality.clamp(35, 100)));
     } else {
         command.arg("-png");
     }
     command.arg(source).arg(&prefix);
-    sys::run(command)?;
+    ctx.run(command)?;
 
     let stem = format!("page{page:04}");
     for entry in std::fs::read_dir(directory)
@@ -370,7 +361,7 @@ pub fn split(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
                 command.arg(source);
             }
             command.arg(&name);
-            sys::run(command)?;
+            ctx.run(command)?;
         }
         outputs.push(name);
     }
@@ -445,15 +436,7 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
             format!("Reading page {page} of {count}"),
         );
 
-        let image = render_page(
-            &pdftoppm,
-            file,
-            *page,
-            ctx.opts.dpi,
-            false,
-            100,
-            temporary.path(),
-        )?;
+        let image = render_page(ctx, &pdftoppm, file, *page, false, temporary.path())?;
         let base = temporary.path().join(format!("ocr{page:04}"));
 
         let mut command = sys::command(&tesseract);
@@ -506,7 +489,7 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
                 command.arg(page_pdf);
             }
             command.arg(&pdf_target);
-            sys::run(command)?;
+            ctx.run(command)?;
         }
         outputs.push(pdf_target);
     }

@@ -216,6 +216,41 @@ pub fn window_edges(ctx: &egui::Context) {
     }
 }
 
+/// Which edge or corner of `rect` a press at `pointer` should resize from.
+fn resize_hit(rect: Rect, pointer: egui::Pos2) -> Option<(ResizeDirection, egui::CursorIcon)> {
+    use ResizeDirection as D;
+    use egui::CursorIcon as C;
+
+    let near = |distance: f32| distance < EDGE;
+    let corner = |distance: f32| distance < EDGE * 3.0;
+    let (left, right, top, bottom) = (
+        pointer.x - rect.left(),
+        rect.right() - pointer.x,
+        pointer.y - rect.top(),
+        rect.bottom() - pointer.y,
+    );
+
+    if (near(top) && corner(left)) || (near(left) && corner(top)) {
+        Some((D::NorthWest, C::ResizeNorthWest))
+    } else if (near(top) && corner(right)) || (near(right) && corner(top)) {
+        Some((D::NorthEast, C::ResizeNorthEast))
+    } else if (near(bottom) && corner(left)) || (near(left) && corner(bottom)) {
+        Some((D::SouthWest, C::ResizeSouthWest))
+    } else if (near(bottom) && corner(right)) || (near(right) && corner(bottom)) {
+        Some((D::SouthEast, C::ResizeSouthEast))
+    } else if near(top) {
+        Some((D::North, C::ResizeNorth))
+    } else if near(bottom) {
+        Some((D::South, C::ResizeSouth))
+    } else if near(left) {
+        Some((D::West, C::ResizeWest))
+    } else if near(right) {
+        Some((D::East, C::ResizeEast))
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,10 +284,12 @@ mod tests {
         maximized: bool,
         mut content: impl FnMut(&mut Ui),
     ) -> FullOutput {
-        let mut input = RawInput::default();
-        input.screen_rect = Some(SCREEN);
-        input.time = Some(time);
-        input.events = events;
+        let mut input = RawInput {
+            screen_rect: Some(SCREEN),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
         input.viewports.insert(
             ViewportId::ROOT,
             ViewportInfo {
@@ -340,7 +377,7 @@ mod tests {
                 UiBuilder::new()
                     .max_rect(rect)
                     .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                |ui| caption_buttons(ui),
+                caption_buttons,
             );
         };
         run(ctx, 0.0, vec![moved(pos)], maximized, &mut buttons);
@@ -500,40 +537,5 @@ mod tests {
             "scrollbar click turned into a resize: {:?}",
             commands(&output)
         );
-    }
-}
-
-/// Which edge or corner of `rect` a press at `pointer` should resize from.
-fn resize_hit(rect: Rect, pointer: egui::Pos2) -> Option<(ResizeDirection, egui::CursorIcon)> {
-    use ResizeDirection as D;
-    use egui::CursorIcon as C;
-
-    let near = |distance: f32| distance < EDGE;
-    let corner = |distance: f32| distance < EDGE * 3.0;
-    let (left, right, top, bottom) = (
-        pointer.x - rect.left(),
-        rect.right() - pointer.x,
-        pointer.y - rect.top(),
-        rect.bottom() - pointer.y,
-    );
-
-    if (near(top) && corner(left)) || (near(left) && corner(top)) {
-        Some((D::NorthWest, C::ResizeNorthWest))
-    } else if (near(top) && corner(right)) || (near(right) && corner(top)) {
-        Some((D::NorthEast, C::ResizeNorthEast))
-    } else if (near(bottom) && corner(left)) || (near(left) && corner(bottom)) {
-        Some((D::SouthWest, C::ResizeSouthWest))
-    } else if (near(bottom) && corner(right)) || (near(right) && corner(bottom)) {
-        Some((D::SouthEast, C::ResizeSouthEast))
-    } else if near(top) {
-        Some((D::North, C::ResizeNorth))
-    } else if near(bottom) {
-        Some((D::South, C::ResizeSouth))
-    } else if near(left) {
-        Some((D::West, C::ResizeWest))
-    } else if near(right) {
-        Some((D::East, C::ResizeEast))
-    } else {
-        None
     }
 }

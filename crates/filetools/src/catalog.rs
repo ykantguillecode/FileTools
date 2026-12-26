@@ -8,12 +8,18 @@ pub enum Category {
     Documents,
     Text,
     Files,
+    Audio,
+    Video,
+    Download,
 }
 
 impl Category {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 8] = [
         Self::Pdf,
         Self::Images,
+        Self::Audio,
+        Self::Video,
+        Self::Download,
         Self::Documents,
         Self::Text,
         Self::Files,
@@ -26,6 +32,9 @@ impl Category {
             Self::Documents => "Documents",
             Self::Text => "Text",
             Self::Files => "Files",
+            Self::Audio => "Audio",
+            Self::Video => "Video",
+            Self::Download => "Download",
         }
     }
 }
@@ -52,6 +61,9 @@ pub enum Tool {
     RenameFiles,
     Checksums,
     FindDuplicates,
+    ConvertAudio,
+    ConvertVideo,
+    YoutubeDownload,
 }
 
 pub struct Meta {
@@ -66,7 +78,7 @@ pub struct Meta {
 }
 
 impl Tool {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 23] = [
         Self::PdfToMarkdown,
         Self::PdfToDocx,
         Self::PdfToText,
@@ -87,6 +99,9 @@ impl Tool {
         Self::RenameFiles,
         Self::Checksums,
         Self::FindDuplicates,
+        Self::ConvertAudio,
+        Self::ConvertVideo,
+        Self::YoutubeDownload,
     ];
 
     pub fn meta(self) -> Meta {
@@ -294,6 +309,42 @@ impl Tool {
                 output: "duplicates.txt",
                 group: true,
             },
+            Self::ConvertAudio => Meta {
+                category: Category::Audio,
+                name: "Convert Audio",
+                blurb: "Change format, or take the sound out of a video.",
+                detail: "FFmpeg converts the first audio track to the chosen format and keeps the tags. Cover art is dropped.",
+                action: "Convert audio",
+                accepts: &[
+                    "mp3", "wav", "flac", "ogg", "oga", "opus", "m4a", "aac", "wma", "aiff", "aif",
+                    "mp4", "mkv", "mov", "webm", "avi",
+                ],
+                output: "Audio files",
+                group: false,
+            },
+            Self::ConvertVideo => Meta {
+                category: Category::Video,
+                name: "Convert Video",
+                blurb: "Change format, size or quality.",
+                detail: "FFmpeg re-encodes to MP4, MKV, MOV, WebM or GIF. Subtitles are dropped.",
+                action: "Convert video",
+                accepts: &[
+                    "mp4", "mkv", "mov", "webm", "avi", "m4v", "mpg", "mpeg", "wmv", "flv", "ts",
+                    "gif",
+                ],
+                output: "Video files",
+                group: false,
+            },
+            Self::YoutubeDownload => Meta {
+                category: Category::Download,
+                name: "YouTube Download",
+                blurb: "Save a video or its audio from a link.",
+                detail: "Downloads with yt-dlp. This is the one tool that uses the network. Only download content you have the right to.",
+                action: "Download",
+                accepts: &[],
+                output: "Video or audio files",
+                group: false,
+            },
         }
     }
 
@@ -348,6 +399,14 @@ impl Tool {
                 need(
                     toolchain.uv.is_some() || toolchain.python.is_some(),
                     "uv or Python",
+                );
+            }
+            Self::ConvertAudio | Self::ConvertVideo => need(toolchain.ffmpeg.is_some(), "ffmpeg"),
+            Self::YoutubeDownload => {
+                need(toolchain.ffmpeg.is_some(), "ffmpeg");
+                need(
+                    toolchain.yt_dlp.is_some() || toolchain.uv.is_some(),
+                    "yt-dlp",
                 );
             }
             _ => {}

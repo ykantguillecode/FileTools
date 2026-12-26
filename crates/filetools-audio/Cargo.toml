@@ -1,0 +1,12 @@
+[package]
+name = "filetools-audio"
+description = "Audio tools for FileTools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+filetools-core.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

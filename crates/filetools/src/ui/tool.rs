@@ -71,12 +71,7 @@ impl FileToolsApp {
             ui.add(
                 egui::ProgressBar::new(job.overall())
                     .desired_width(ui.available_width().min(620.0))
-                    .text(format!(
-                        "{} · file {} of {}",
-                        job.label,
-                        job.file_index + 1,
-                        job.file_total
-                    )),
+                    .text(job.summary()),
             );
         }
 

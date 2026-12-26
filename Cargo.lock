@@ -1332,11 +1332,14 @@ dependencies = [
  "dirs",
  "eframe",
  "egui",
+ "filetools-audio",
  "filetools-core",
  "filetools-documents",
  "filetools-files",
  "filetools-images",
  "filetools-text",
+ "filetools-video",
+ "filetools-youtube",
  "image",
  "lopdf",
  "pulldown-cmark",
@@ -1345,6 +1348,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "walkdir",
+ "zbus",
+]
+
+[[package]]
+name = "filetools-audio"
+version = "1.0.0-alpha.1"
+dependencies = [
+ "filetools-core",
+ "tempfile",
 ]
 
 [[package]]
@@ -1352,9 +1364,11 @@ name = "filetools-core"
 version = "1.0.0-alpha.1"
 dependencies = [
  "dirs",
+ "libc",
  "opener",
  "regex",
  "serde",
+ "tempfile",
 ]
 
 [[package]]
@@ -1374,6 +1388,7 @@ dependencies = [
  "blake3",
  "filetools-core",
  "sha2 0.10.9",
+ "tempfile",
 ]
 
 [[package]]
@@ -1382,6 +1397,7 @@ version = "1.0.0-alpha.1"
 dependencies = [
  "filetools-core",
  "image",
+ "tempfile",
 ]
 
 [[package]]
@@ -1391,6 +1407,23 @@ dependencies = [
  "chardetng",
  "filetools-core",
  "regex",
+ "tempfile",
+]
+
+[[package]]
+name = "filetools-video"
+version = "1.0.0-alpha.1"
+dependencies = [
+ "filetools-core",
+ "tempfile",
+]
+
+[[package]]
+name = "filetools-youtube"
+version = "1.0.0-alpha.1"
+dependencies = [
+ "filetools-core",
+ "tempfile",
 ]
 
 [[package]]

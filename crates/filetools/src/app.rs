@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::TryRecvError;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +10,7 @@ use crate::chrome;
 use crate::jobs::{self, JobState};
 use crate::notes::Notes;
 use crate::theme;
-use filetools_core::options::Options;
+use filetools_core::options::{Options, OutFormat};
 use filetools_core::sys::Toolchain;
 use filetools_core::{Event, Level};
 
@@ -205,6 +205,10 @@ impl FileToolsApp {
         if !missing.is_empty() {
             return Some(format!("Needs {}", missing.join(", ")));
         }
+        // Until the link box exists there is nothing this tool can be given.
+        if tool == Tool::YoutubeDownload {
+            return Some("Paste a YouTube link first".to_owned());
+        }
         if self.inputs.is_empty() {
             return Some("Add files first".to_owned());
         }
@@ -212,6 +216,11 @@ impl FileToolsApp {
             return Some("A job is already running".to_owned());
         }
         match tool {
+            Tool::ConvertImages
+                if self.opts.image_format == OutFormat::Avif && self.toolchain.ffmpeg.is_none() =>
+            {
+                Some("AVIF needs ffmpeg".to_owned())
+            }
             Tool::OcrPdf if !(self.opts.ocr_pdf || self.opts.ocr_text) => {
                 Some("Choose at least one output".to_owned())
             }
@@ -282,18 +291,26 @@ impl FileToolsApp {
 
         for event in events {
             match event {
-                Event::FileStart { index, total, name } => {
+                Event::FileStart { index, name } => {
                     if let Some(job) = &mut self.job {
-                        job.file_index = index;
-                        job.file_total = total;
-                        job.fraction = 0.0;
+                        job.active.insert(index, 0.0);
                         job.label = name;
                     }
                 }
-                Event::Progress { fraction, label } => {
+                Event::Progress {
+                    index,
+                    fraction,
+                    label,
+                } => {
                     if let Some(job) = &mut self.job {
-                        job.fraction = fraction;
+                        job.active.insert(index, fraction);
                         job.label = label;
+                    }
+                }
+                Event::FileDone { index } => {
+                    if let Some(job) = &mut self.job {
+                        job.active.remove(&index);
+                        job.done += 1;
                     }
                 }
                 Event::Log(level, text) => self.push_log(level, text),
@@ -475,6 +492,20 @@ impl eframe::App for FileToolsApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.notes.save();
         self.save_config();
+        // Give the job a moment to kill its processes; otherwise ffmpeg keeps
+        // running after the window is gone.
+        if let Some(job) = &self.job {
+            job.cancel();
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while let Ok(event) = job
+                .rx
+                .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            {
+                if matches!(event, Event::Finished { .. }) {
+                    break;
+                }
+            }
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

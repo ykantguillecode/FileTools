@@ -10,6 +10,7 @@ use std::sync::atomic::AtomicBool;
 use crate::jobs;
 use filetools_core::Ctx;
 use filetools_core::Event;
+use filetools_core::ctx::claim_inputs;
 use filetools_core::options::Options;
 use filetools_core::sys::Toolchain;
 
@@ -97,6 +98,7 @@ impl Run {
 
     fn one(&mut self, tool: crate::catalog::Tool, file: &Path, out: &Path) -> Vec<PathBuf> {
         let mut logs = Vec::new();
+        let claimed = claim_inputs(&[]);
         let result = {
             let mut emit = |event: Event| {
                 if let Event::Log(_, text) = event {
@@ -108,6 +110,7 @@ impl Run {
                 out.to_path_buf(),
                 &self.toolchain,
                 &self.cancel,
+                &claimed,
                 &mut emit,
             );
             jobs::run_one(tool, file, &mut ctx)
@@ -119,6 +122,7 @@ impl Run {
 
     fn group(&mut self, tool: crate::catalog::Tool, files: &[PathBuf], out: &Path) -> Vec<PathBuf> {
         let mut logs = Vec::new();
+        let claimed = claim_inputs(&[]);
         let result = {
             let mut emit = |event: Event| {
                 if let Event::Log(_, text) = event {
@@ -130,6 +134,7 @@ impl Run {
                 out.to_path_buf(),
                 &self.toolchain,
                 &self.cancel,
+                &claimed,
                 &mut emit,
             );
             jobs::run_group(tool, files, &mut ctx)
@@ -355,11 +360,11 @@ fn text_and_file_tools_work() {
         ..Options::default()
     };
     let mut rename_run = Run::new(rename_options);
-    rename_run.group(Tool::RenameFiles, &[latin1.clone()], &out);
+    rename_run.group(Tool::RenameFiles, std::slice::from_ref(&latin1), &out);
     let renamed = directory.path().join("utf8-sample.txt");
     assert!(renamed.exists(), "expected {renamed:?}");
 
-    let hashes = run.group(Tool::Checksums, &[renamed.clone()], &out);
+    let hashes = run.group(Tool::Checksums, std::slice::from_ref(&renamed), &out);
     let manifest = std::fs::read_to_string(&hashes[0]).unwrap();
     assert!(manifest.contains("utf8-sample.txt"));
 

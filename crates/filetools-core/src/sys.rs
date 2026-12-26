@@ -1,7 +1,9 @@
-use std::io::Read;
+use std::collections::VecDeque;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
 /// Look for an executable on `PATH`, then in the usual per-user install spots.
@@ -51,6 +53,12 @@ pub struct Toolchain {
     pub pdfinfo: Option<PathBuf>,
     pub pdfunite: Option<PathBuf>,
     pub pdfseparate: Option<PathBuf>,
+    pub ffmpeg: Option<PathBuf>,
+    pub yt_dlp: Option<PathBuf>,
+    pub node: Option<PathBuf>,
+    pub deno: Option<PathBuf>,
+    /// The yt-dlp that would run (installed or through uv) accepts `--js-runtimes`.
+    pub yt_dlp_js: bool,
     pub ocr_langs: Vec<String>,
 }
 
@@ -62,10 +70,26 @@ impl Toolchain {
             .map(list_tesseract_langs)
             .unwrap_or_default();
 
+        let uv = find_program(&["uv"]);
+        let yt_dlp = find_program(&["yt-dlp"]);
+        // uv fetches a current release. Versions are dates, so they sort as text.
+        let yt_dlp_js = match &yt_dlp {
+            Some(program) => command(program)
+                .arg("--version")
+                .output()
+                .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim() >= "2025.11.12"),
+            None => uv.is_some(),
+        };
+
         Self {
+            ffmpeg: find_program(&["ffmpeg"]),
+            yt_dlp,
+            node: find_program(&["node", "nodejs"]),
+            deno: find_program(&["deno"]),
+            yt_dlp_js,
             markitdown: find_program(&["markitdown"]),
             tesseract,
-            uv: find_program(&["uv"]),
+            uv,
             python: find_program(&["python3", "python"]),
             pdftotext: find_program(&["pdftotext"]),
             pdftoppm: find_program(&["pdftoppm"]),
@@ -123,65 +147,76 @@ pub fn command(program: &Path) -> Command {
     command
 }
 
-/// Run a command and return its stdout, turning a non-zero exit into a short,
-/// human-readable error built from stderr.
-pub fn run(command: Command) -> Result<String, String> {
-    let (stdout, _) = run_capture(command)?;
-    Ok(stdout)
+/// Spawn with piped output in its own process group, so that cancelling also
+/// kills whatever the child started (uv → Python, yt-dlp → ffmpeg).
+fn spawn_group(command: &mut Command) -> Result<Child, String> {
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(command, 0);
+    command.spawn().map_err(|error| {
+        format!(
+            "could not start {}: {error}",
+            command.get_program().to_string_lossy()
+        )
+    })
 }
 
-pub fn run_capture(mut command: Command) -> Result<(String, String), String> {
-    let program = command.get_program().to_string_lossy().into_owned();
-    let output = command
-        .output()
-        .map_err(|error| format!("could not start {program}: {error}"))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-    if !output.status.success() {
-        let detail = concise(&stderr);
-        return Err(if detail.is_empty() {
-            format!("{program} exited with {}", output.status)
-        } else {
-            detail
-        });
+fn kill_group(child: &mut Child) {
+    #[cfg(unix)]
+    // SAFETY: plain syscall; the child is not reaped yet, so its pid is still ours.
+    unsafe {
+        libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
     }
-    Ok((stdout, stderr))
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
-/// Like [`run_capture`], but kills the child as soon as the job is cancelled,
-/// so a long conversion stops when the user asks it to.
+fn wait_or_cancel(
+    child: &mut Child,
+    program: &str,
+    cancel: &AtomicBool,
+) -> Result<ExitStatus, String> {
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            kill_group(child);
+            return Err(crate::ctx::CANCELLED.to_owned());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok(status),
+            Ok(None) => std::thread::sleep(Duration::from_millis(15)),
+            Err(error) => {
+                kill_group(child);
+                return Err(format!("could not wait for {program}: {error}"));
+            }
+        }
+    }
+}
+
+/// A short, human-readable error built from stderr.
+fn exit_error(program: &str, status: ExitStatus, stderr: &str) -> String {
+    let detail = concise(stderr);
+    if detail.is_empty() {
+        format!("{program} exited with {status}")
+    } else {
+        detail
+    }
+}
+
+/// Run a command and keep stdout and stderr, killing its process group as soon
+/// as the job is cancelled.
 pub fn run_capture_with_cancel(
     mut command: Command,
     cancel: &AtomicBool,
 ) -> Result<(String, String), String> {
     let program = command.get_program().to_string_lossy().into_owned();
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("could not start {program}: {error}"))?;
+    let mut child = spawn_group(&mut command)?;
 
     let stdout = read_pipe(child.stdout.take());
     let stderr = read_pipe(child.stderr.take());
-
-    let status = loop {
-        if cancel.load(Ordering::Relaxed) {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(crate::ctx::CANCELLED.to_owned());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) => std::thread::sleep(Duration::from_millis(15)),
-            Err(error) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("could not wait for {program}: {error}"));
-            }
-        }
-    };
+    let status = wait_or_cancel(&mut child, &program, cancel)?;
 
     let stdout = stdout
         .and_then(|handle| handle.join().ok())
@@ -193,14 +228,70 @@ pub fn run_capture_with_cancel(
     let stderr = String::from_utf8_lossy(&stderr).into_owned();
 
     if !status.success() {
-        let detail = concise(&stderr);
-        return Err(if detail.is_empty() {
-            format!("{program} exited with {status}")
-        } else {
-            detail
-        });
+        return Err(exit_error(&program, status, &stderr));
     }
     Ok((stdout, stderr))
+}
+
+/// Like [`run_capture_with_cancel`], but hands over stdout and stderr line by
+/// line as they arrive. Returns the last lines of stderr.
+pub fn run_lines_with_cancel(
+    mut command: Command,
+    cancel: &AtomicBool,
+    mut on_line: impl FnMut(&str),
+) -> Result<String, String> {
+    let program = command.get_program().to_string_lossy().into_owned();
+    let mut child = spawn_group(&mut command)?;
+    let (sender, receiver) = channel();
+    send_lines(child.stdout.take(), false, sender.clone());
+    send_lines(child.stderr.take(), true, sender);
+
+    let mut tail = VecDeque::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            kill_group(&mut child);
+            return Err(crate::ctx::CANCELLED.to_owned());
+        }
+        match receiver.recv_timeout(Duration::from_millis(50)) {
+            Ok((is_stderr, line)) => {
+                on_line(&line);
+                if is_stderr {
+                    tail.push_back(line);
+                    if tail.len() > 40 {
+                        tail.pop_front();
+                    }
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    let status = wait_or_cancel(&mut child, &program, cancel)?;
+    let tail = Vec::from(tail).join("\n");
+    if !status.success() {
+        return Err(exit_error(&program, status, &tail));
+    }
+    Ok(tail)
+}
+
+fn send_lines<R: Read + Send + 'static>(
+    pipe: Option<R>,
+    is_stderr: bool,
+    sender: Sender<(bool, String)>,
+) {
+    let Some(pipe) = pipe else { return };
+    std::thread::spawn(move || {
+        for line in BufReader::new(pipe).split(b'\n') {
+            let Ok(line) = line else { break };
+            let line = String::from_utf8_lossy(&line)
+                .trim_end_matches('\r')
+                .to_owned();
+            if sender.send((is_stderr, line)).is_err() {
+                break;
+            }
+        }
+    });
 }
 
 fn read_pipe<R: Read + Send + 'static>(
@@ -249,28 +340,16 @@ pub fn file_name(path: &Path) -> String {
         .unwrap_or_else(|| path.display().to_string())
 }
 
-pub fn unique_path(path: PathBuf, overwrite: bool) -> PathBuf {
-    if overwrite || !path.exists() {
-        return path;
-    }
+/// `name (index).ext`
+pub fn numbered(path: &Path, index: u64) -> PathBuf {
     let stem = path
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_else(|| "output".to_owned());
-    let extension = path
-        .extension()
-        .map(|ext| ext.to_string_lossy().into_owned());
-    for index in 2..1000 {
-        let name = match &extension {
-            Some(ext) => format!("{stem} ({index}).{ext}"),
-            None => format!("{stem} ({index})"),
-        };
-        let candidate = path.with_file_name(name);
-        if !candidate.exists() {
-            return candidate;
-        }
-    }
-    path
+    path.with_file_name(match path.extension() {
+        Some(ext) => format!("{stem} ({index}).{}", ext.to_string_lossy()),
+        None => format!("{stem} ({index})"),
+    })
 }
 
 pub fn ensure_parent(path: &Path) -> Result<(), String> {
@@ -310,4 +389,30 @@ pub fn sanitise(name: &str) -> String {
         })
         .collect();
     cleaned.trim().trim_matches('.').to_owned()
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancel_kills_grandchildren() {
+        let cancel = AtomicBool::new(false);
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 30 & echo $!; wait"]);
+        let mut pid = String::new();
+        let result = run_lines_with_cancel(command, &cancel, |line| {
+            pid = line.to_owned();
+            cancel.store(true, Ordering::Relaxed);
+        });
+        assert_eq!(result.unwrap_err(), crate::CANCELLED);
+
+        // Gone, or a zombie waiting for init.
+        let dead = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(10));
+            std::fs::read_to_string(format!("/proc/{pid}/stat"))
+                .map_or(true, |stat| stat.contains(") Z"))
+        });
+        assert!(dead, "sleep {pid} survived the cancel");
+    }
 }

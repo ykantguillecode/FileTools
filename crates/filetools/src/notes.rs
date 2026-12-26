@@ -75,7 +75,7 @@ impl Notes {
                 modified,
             });
         }
-        notes.sort_by(|left, right| right.modified.cmp(&left.modified));
+        notes.sort_by_key(|note| std::cmp::Reverse(note.modified));
         self.notes = notes;
     }
 

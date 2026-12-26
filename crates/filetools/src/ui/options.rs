@@ -1,6 +1,6 @@
 use crate::catalog::Tool;
 use crate::widgets;
-use filetools_core::options::OutFormat;
+use filetools_core::options::{AudioFormat, OutFormat, VideoFormat, VideoQuality};
 
 use crate::app::*;
 
@@ -30,6 +30,23 @@ impl FileToolsApp {
             return;
         }
 
+        // Fields that appear or disappear (bitrate, quality) fade in.
+        let shape = (
+            tool,
+            self.opts.image_format,
+            self.opts.audio_format,
+            self.opts.video_format,
+            self.opts.video_copy,
+            self.opts.yt_audio,
+        );
+        ui.push_id("options_fade", |ui| {
+            let shape = format!("{shape:?}");
+            widgets::fade_in(ui, shape);
+            self.options_grid(ui, tool);
+        });
+    }
+
+    fn options_grid(&mut self, ui: &mut egui::Ui, tool: Tool) {
         egui::Grid::new(("options", tool))
             .num_columns(2)
             .spacing([20.0, 8.0])
@@ -75,17 +92,22 @@ impl FileToolsApp {
 
                 if tool == Tool::PdfToImages {
                     widgets::field(ui, "Format");
+                    // The field is shared with Convert Images: write it only
+                    // when the user picks.
                     let mut format = match self.opts.image_format {
                         OutFormat::Jpeg => OutFormat::Jpeg,
                         _ => OutFormat::Png,
                     };
+                    let before = format;
                     egui::ComboBox::from_id_salt("pdf_image_format")
                         .selected_text(format.label())
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut format, OutFormat::Png, "PNG");
                             ui.selectable_value(&mut format, OutFormat::Jpeg, "JPEG");
                         });
-                    self.opts.image_format = format;
+                    if format != before {
+                        self.opts.image_format = format;
+                    }
                     ui.end_row();
 
                     if format == OutFormat::Jpeg {
@@ -180,6 +202,11 @@ impl FileToolsApp {
                                 OutFormat::Png,
                                 OutFormat::Jpeg,
                                 OutFormat::Webp,
+                                OutFormat::Gif,
+                                OutFormat::Bmp,
+                                OutFormat::Tiff,
+                                OutFormat::Ico,
+                                OutFormat::Avif,
                             ] {
                                 ui.selectable_value(
                                     &mut self.opts.image_format,
@@ -190,7 +217,7 @@ impl FileToolsApp {
                         });
                     ui.end_row();
 
-                    if matches!(self.opts.image_format, OutFormat::Jpeg) {
+                    if matches!(self.opts.image_format, OutFormat::Jpeg | OutFormat::Avif) {
                         widgets::field(ui, "Quality");
                         ui.add(egui::Slider::new(&mut self.opts.quality, 40..=100).suffix("%"));
                         ui.end_row();
@@ -214,6 +241,73 @@ impl FileToolsApp {
                             .suffix(" px"),
                     );
                     ui.end_row();
+                }
+
+                if tool == Tool::ConvertAudio {
+                    self.audio_rows(ui);
+                }
+
+                if tool == Tool::ConvertVideo {
+                    widgets::field(ui, "Format");
+                    let format = &mut self.opts.video_format;
+                    combo(ui, "video_format", format, &VideoFormat::ALL, |f| {
+                        f.label().to_owned()
+                    });
+                    ui.end_row();
+
+                    let format = self.opts.video_format;
+                    let can_copy = !matches!(format, VideoFormat::Webm | VideoFormat::Gif);
+                    if can_copy {
+                        widgets::field(ui, "Speed");
+                        ui.checkbox(
+                            &mut self.opts.video_copy,
+                            "Keep original quality (no re-encode)",
+                        )
+                        .on_hover_text("Only changes the container: very fast for large files");
+                        ui.end_row();
+                    }
+                    if format == VideoFormat::Gif {
+                        widgets::field(ui, "Size");
+                        widgets::small_muted(ui, "12 frames a second, at most 640 px wide");
+                        ui.end_row();
+                    } else if !(can_copy && self.opts.video_copy) {
+                        widgets::field(ui, "Quality");
+                        let quality = &mut self.opts.video_quality;
+                        combo(ui, "video_quality", quality, &VideoQuality::ALL, |q| {
+                            q.label().to_owned()
+                        });
+                        ui.end_row();
+
+                        widgets::field(ui, "Size");
+                        let height = &mut self.opts.video_height;
+                        let heights = [0, 2160, 1440, 1080, 720, 480];
+                        combo(ui, "video_height", height, &heights, |h| match h {
+                            0 => "Original".to_owned(),
+                            h => format!("Up to {h}p"),
+                        });
+                        ui.end_row();
+                    }
+                }
+
+                if tool == Tool::YoutubeDownload {
+                    widgets::field(ui, "Save as");
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.opts.yt_audio, false, "Video");
+                        ui.selectable_value(&mut self.opts.yt_audio, true, "Audio only");
+                    });
+                    ui.end_row();
+                    if self.opts.yt_audio {
+                        self.audio_rows(ui);
+                    } else {
+                        widgets::field(ui, "Quality");
+                        let height = &mut self.opts.yt_height;
+                        let heights = [0, 2160, 1440, 1080, 720, 480, 360];
+                        combo(ui, "yt_height", height, &heights, |h| match h {
+                            0 => "Best available".to_owned(),
+                            h => format!("Up to {h}p"),
+                        });
+                        ui.end_row();
+                    }
                 }
 
                 if matches!(tool, Tool::FindReplace | Tool::RenameFiles) {
@@ -263,4 +357,37 @@ impl FileToolsApp {
                 }
             });
     }
+
+    fn audio_rows(&mut self, ui: &mut egui::Ui) {
+        widgets::field(ui, "Format");
+        let format = &mut self.opts.audio_format;
+        combo(ui, "audio_format", format, &AudioFormat::ALL, |f| {
+            f.label().to_owned()
+        });
+        ui.end_row();
+        if !matches!(self.opts.audio_format, AudioFormat::Flac | AudioFormat::Wav) {
+            widgets::field(ui, "Bitrate");
+            let bitrate = &mut self.opts.audio_bitrate;
+            combo(ui, "audio_bitrate", bitrate, &[128, 192, 256, 320], |b| {
+                format!("{b} kbit/s")
+            });
+            ui.end_row();
+        }
+    }
+}
+
+fn combo<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    id: &str,
+    value: &mut T,
+    choices: &[T],
+    label: impl Fn(T) -> String,
+) {
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(label(*value))
+        .show_ui(ui, |ui| {
+            for &choice in choices {
+                ui.selectable_value(value, choice, label(choice));
+            }
+        });
 }

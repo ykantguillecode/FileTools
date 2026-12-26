@@ -29,7 +29,7 @@ fn run_markitdown(file: &Path, ctx: &mut Ctx) -> Result<String, String> {
         command.args(["-m", "markitdown"]).arg(file);
         command
     } else {
-        return Err("MarkItDown was not found. Install it with `uv tool install markitdown`, then restart FileTools.".to_owned());
+        return Err("MarkItDown was not found. Install it with `uv tool install 'markitdown[all]'`, then press Check again.".to_owned());
     };
     command.current_dir(
         file.parent()
@@ -157,7 +157,7 @@ fn run_python_script(
         command.arg(&script);
         command
     } else {
-        return Err("Neither uv nor Python was found. Install uv from https://docs.astral.sh/uv and restart FileTools.".to_owned());
+        return Err("Neither uv nor Python was found. Install uv from https://docs.astral.sh/uv and press Check again.".to_owned());
     };
 
     command.args(args);

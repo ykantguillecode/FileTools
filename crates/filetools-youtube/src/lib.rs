@@ -77,6 +77,7 @@ pub fn download(url: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
 
     let mut saved = 0usize;
     let mut move_error = None;
+    let video = !ctx.opts.yt_audio;
     ctx.progress(0.0, "Contacting YouTube");
     let result = ctx.run_lines(command, |ctx, line| {
         if let Some(path) = line.strip_prefix("ftfile|") {
@@ -84,7 +85,10 @@ pub fn download(url: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
                 Ok(()) => saved += 1,
                 Err(error) => move_error = Some(error),
             }
-        } else if let Some((fraction, label)) = line.strip_prefix("ftprog|").and_then(progress) {
+        } else if let Some((fraction, label)) = line
+            .strip_prefix("ftprog|")
+            .and_then(|fields| progress(fields, video))
+        {
             ctx.progress(fraction, label);
         }
     });
@@ -150,7 +154,7 @@ fn command(url: &str, temp: &Path, ctx: &Ctx) -> Result<Command, String> {
     command.args([
         "--progress-template",
         "download:ftprog|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|\
-         %(progress.total_bytes_estimate)s|%(info.playlist_index)s|%(info.playlist_count)s",
+         %(progress.total_bytes_estimate)s|%(info.playlist_index)s|%(info.playlist_count)s|%(info.vcodec)s",
         "--print",
         "after_move:ftfile|%(filepath)s",
     ]);
@@ -205,14 +209,22 @@ fn keep(path: &Path, inside: &Path, ctx: &mut Ctx) -> Result<(), String> {
     Ok(())
 }
 
-/// `downloaded|total|estimate|item|items`, with `NA` for unknown values.
-fn progress(fields: &str) -> Option<(f32, String)> {
+/// `downloaded|total|estimate|item|items|vcodec`, with `NA` for unknown values.
+/// A video comes as two streams, so the video one fills 90 % and the audio one
+/// the rest, instead of the bar running twice.
+fn progress(fields: &str, video: bool) -> Option<(f32, String)> {
+    let audio_track = video && fields.ends_with("|none");
     let mut fields = fields.split('|').map(|field| field.parse::<f64>().ok());
     let mut next = || fields.next().flatten();
     let (done, total, estimate, item, items) = (next(), next(), next(), next(), next());
     let part = match (done, total.or(estimate)) {
         (Some(done), Some(total)) if total > 0.0 => (done / total).min(1.0),
         _ => 0.0,
+    };
+    let part = match (video, audio_track) {
+        (false, _) => part,
+        (true, false) => part * 0.9,
+        (true, true) => 0.9 + part * 0.1,
     };
     let (fraction, label) = match (item, items) {
         (Some(item), Some(items)) if items > 1.0 => (
@@ -272,9 +284,12 @@ mod tests {
 
     #[test]
     fn reads_progress_lines() {
-        assert_eq!(progress("50|100|NA|NA|NA").unwrap().0, 0.5);
-        assert_eq!(progress("50|NA|200.0|2|4").unwrap().0, 0.3125);
-        assert_eq!(progress("NA|NA|NA|NA|NA").unwrap().0, 0.0);
+        let at = |fields, video| progress(fields, video).unwrap().0;
+        assert_eq!(at("50|100|NA|NA|NA|none", false), 0.5);
+        assert_eq!(at("50|NA|200.0|2|4|none", false), 0.3125);
+        assert_eq!(at("NA|NA|NA|NA|NA|NA", false), 0.0);
+        assert_eq!(at("100|100|NA|NA|NA|avc1", true), 0.9);
+        assert!((at("50|100|NA|NA|NA|none", true) - 0.95).abs() < 1e-6);
     }
 
     /// Needs the network, ffmpeg and yt-dlp or uv. Downloads stay in

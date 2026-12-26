@@ -1,10 +1,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::TryRecvError;
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+use crate::background::{self, Done, Input};
 use crate::catalog::Tool;
 use crate::chrome;
 use crate::jobs::{self, JobState};
@@ -100,11 +101,18 @@ pub(crate) struct LogLine {
 pub struct FileToolsApp {
     pub(crate) section: Section,
     pub(crate) last_tool: Tool,
-    pub(crate) inputs: Vec<PathBuf>,
+    pub(crate) inputs: Vec<Input>,
+    /// What was typed in the YouTube link box; never saved.
+    pub(crate) links: String,
+    /// Feedback about the file list: added, skipped, removed.
+    pub(crate) notice: String,
     pub(crate) opts: Options,
     pub(crate) job: Option<JobState>,
     pub(crate) log: Vec<LogLine>,
     pub(crate) outputs: Vec<PathBuf>,
+    /// The tool the log, outputs and summary belong to.
+    pub(crate) log_tool: Tool,
+    pub(crate) summary: Option<String>,
     pub(crate) filter: String,
     pub(crate) theme: ThemeChoice,
     pub(crate) toolchain: Toolchain,
@@ -112,12 +120,18 @@ pub struct FileToolsApp {
     pub(crate) about: bool,
     pub(crate) pending_delete: Option<PathBuf>,
     pub(crate) status: String,
+    tx: Sender<Done>,
+    rx: Receiver<Done>,
+    /// Folder walks still running.
+    pub(crate) scanning: usize,
+    pub(crate) dialog_open: bool,
+    pub(crate) detecting: bool,
 }
 
 impl FileToolsApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let config = Config::load();
-        let toolchain = Toolchain::detect();
+        let (tx, rx) = channel();
         let mut app = Self {
             section: if config.notes {
                 Section::Notes
@@ -126,33 +140,43 @@ impl FileToolsApp {
             },
             last_tool: config.tool,
             inputs: Vec::new(),
+            links: String::new(),
+            notice: String::new(),
             opts: config.opts,
             job: None,
             log: Vec::new(),
             outputs: Vec::new(),
+            log_tool: config.tool,
+            summary: None,
             filter: String::new(),
             theme: config.theme,
-            toolchain,
+            toolchain: Toolchain::default(),
             notes: Notes::new(),
             about: false,
             pending_delete: None,
-            status: "Ready".to_owned(),
+            status: String::new(),
+            tx,
+            rx,
+            scanning: 0,
+            dialog_open: false,
+            detecting: false,
         };
 
         theme::install(&cc.egui_ctx);
         system_theme::follow(&cc.egui_ctx);
         app.apply_theme(&cc.egui_ctx);
 
-        let missing = Tool::ALL
-            .iter()
-            .filter(|tool| !tool.missing(&app.toolchain).is_empty())
-            .count();
-        app.status = if missing == 0 {
-            "All converters found".to_owned()
-        } else {
-            "Some converters are missing — each tool says which".to_owned()
-        };
+        app.detect(&cc.egui_ctx);
         app
+    }
+
+    /// Look for the converters off the UI thread: it runs some of them.
+    pub(crate) fn detect(&mut self, ctx: &egui::Context) {
+        if !self.detecting {
+            self.detecting = true;
+            self.status = "Looking for converters…".to_owned();
+            background::detect(self.tx.clone(), ctx.clone());
+        }
     }
 
     fn apply_theme(&self, ctx: &egui::Context) {
@@ -175,7 +199,7 @@ impl FileToolsApp {
         .save();
     }
 
-    fn current_tool(&self) -> Tool {
+    pub(crate) fn current_tool(&self) -> Tool {
         match self.section {
             Section::Tool(tool) => tool,
             Section::Notes => self.last_tool,
@@ -183,13 +207,33 @@ impl FileToolsApp {
     }
 
     pub(crate) fn select_tool(&mut self, tool: Tool) {
-        if self.current_tool() != tool || matches!(self.section, Section::Notes) {
-            self.log.clear();
-            self.outputs.clear();
+        if self.last_tool != tool {
+            self.notice.clear();
+            self.drop_unreadable(tool);
         }
         self.section = Section::Tool(tool);
         self.last_tool = tool;
         self.save_config();
+    }
+
+    /// Keep only the files `tool` can read. The YouTube tool has no file list,
+    /// so visiting it leaves the list alone.
+    fn drop_unreadable(&mut self, tool: Tool) {
+        if tool == Tool::YoutubeDownload {
+            return;
+        }
+        let before = self.inputs.len();
+        let accepts = tool.meta().accepts;
+        self.inputs
+            .retain(|input| background::accepted(&input.path, accepts));
+        let removed = before - self.inputs.len();
+        if removed > 0 {
+            self.notice = format!(
+                "Removed {removed} file{} {} cannot read.",
+                plural(removed),
+                tool.meta().name
+            );
+        }
     }
 
     fn push_log(&mut self, level: Level, text: impl Into<String>) {
@@ -197,33 +241,79 @@ impl FileToolsApp {
             level,
             text: text.into(),
         });
-        if self.log.len() > 600 {
-            self.log.drain(0..200);
+        trim_log(&mut self.log);
+    }
+
+    /// Converters `tool` needs that were not found, including the ones only the
+    /// chosen files or options need.
+    pub(crate) fn missing(&self, tool: Tool) -> Vec<&'static str> {
+        if self.detecting {
+            return Vec::new();
         }
+        let mut missing = tool.missing(&self.toolchain);
+        let avif = |input: &Input| {
+            input
+                .path
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("avif"))
+        };
+        let needs_avif = match tool {
+            Tool::ConvertImages => {
+                self.opts.image_format == OutFormat::Avif || self.inputs.iter().any(avif)
+            }
+            Tool::ResizeImages => self.inputs.iter().any(avif),
+            _ => false,
+        };
+        if needs_avif && self.toolchain.ffmpeg.is_none() {
+            missing.push("ffmpeg");
+        }
+        missing
+    }
+
+    /// The pasted links as canonical URLs, and how many lines are not links.
+    pub(crate) fn parsed_links(&self) -> (Vec<PathBuf>, usize) {
+        let mut links: Vec<PathBuf> = Vec::new();
+        let mut bad = 0;
+        for line in self.links.lines().filter(|line| !line.trim().is_empty()) {
+            match filetools_youtube::parse_link(line) {
+                Ok(link) => {
+                    let link = PathBuf::from(link);
+                    if !links.contains(&link) {
+                        links.push(link);
+                    }
+                }
+                Err(_) => bad += 1,
+            }
+        }
+        (links, bad)
     }
 
     /// Why the run button is disabled, phrased for the user.
     pub(crate) fn blocked_reason(&self, tool: Tool) -> Option<String> {
-        let missing = tool.missing(&self.toolchain);
+        if self.detecting {
+            return Some("Looking for converters…".to_owned());
+        }
+        let missing = self.missing(tool);
         if !missing.is_empty() {
             return Some(format!("Needs {}", missing.join(", ")));
-        }
-        // Until the link box exists there is nothing this tool can be given.
-        if tool == Tool::YoutubeDownload {
-            return Some("Paste a YouTube link first".to_owned());
-        }
-        if self.inputs.is_empty() {
-            return Some("Add files first".to_owned());
         }
         if self.job.is_some() {
             return Some("A job is already running".to_owned());
         }
+        if tool == Tool::YoutubeDownload {
+            return match self.parsed_links() {
+                (_, 1..) => Some("Some lines are not YouTube links".to_owned()),
+                (links, _) if links.is_empty() => Some("Paste a YouTube link first".to_owned()),
+                _ => None,
+            };
+        }
+        if self.scanning > 0 {
+            return Some("Still scanning folders".to_owned());
+        }
+        if self.inputs.is_empty() {
+            return Some("Add files first".to_owned());
+        }
         match tool {
-            Tool::ConvertImages
-                if self.opts.image_format == OutFormat::Avif && self.toolchain.ffmpeg.is_none() =>
-            {
-                Some("AVIF needs ffmpeg".to_owned())
-            }
             Tool::OcrPdf if !(self.opts.ocr_pdf || self.opts.ocr_text) => {
                 Some("Choose at least one output".to_owned())
             }
@@ -238,28 +328,33 @@ impl FileToolsApp {
         }
     }
 
-    fn can_run(&self, tool: Tool) -> bool {
-        self.blocked_reason(tool).is_none()
-    }
-
     pub(crate) fn start_job(&mut self, tool: Tool, ctx: &egui::Context) {
-        if !self.can_run(tool) {
+        if self.blocked_reason(tool).is_some() {
             return;
         }
+        let (files, noun) = if tool == Tool::YoutubeDownload {
+            (self.parsed_links().0, "link")
+        } else {
+            let files = self.inputs.iter().map(|input| input.path.clone()).collect();
+            (files, "file")
+        };
         self.log.clear();
         self.outputs.clear();
+        self.summary = None;
+        self.notice.clear();
+        self.log_tool = tool;
         self.push_log(
             Level::Info,
             format!(
-                "{} · {} file{}",
+                "{} · {} {noun}{}",
                 tool.meta().name,
-                self.inputs.len(),
-                if self.inputs.len() == 1 { "" } else { "s" }
+                files.len(),
+                plural(files.len())
             ),
         );
         let job = jobs::start(
             tool,
-            self.inputs.clone(),
+            files,
             self.opts.clone(),
             self.toolchain.clone(),
             ctx.clone(),
@@ -324,20 +419,11 @@ impl FileToolsApp {
                     cancelled,
                 } => {
                     self.job = None;
-                    let message = if cancelled {
-                        format!("Stopped after {ok} file{}.", plural(ok))
-                    } else if failed == 0 {
-                        format!("Finished {ok} file{}.", plural(ok))
-                    } else {
-                        format!("Finished {ok} file{}, {failed} failed.", plural(ok))
-                    };
+                    let message = summary(ok, failed, cancelled);
                     self.status = message.clone();
-                    let level = if failed == 0 {
-                        Level::Info
-                    } else {
-                        Level::Warn
-                    };
-                    self.push_log(level, message);
+                    self.summary = Some(message);
+                    // Failures first, the rest in the order it happened.
+                    self.log.sort_by_key(|line| line.level != Level::Error);
                     self.save_config();
                 }
             }
@@ -357,7 +443,7 @@ impl FileToolsApp {
             )
         });
         if add && matches!(self.section, Section::Tool(_)) {
-            self.pick_files();
+            self.pick_files(ctx);
         }
         if run && let Section::Tool(tool) = self.section {
             self.start_job(tool, ctx);
@@ -374,100 +460,111 @@ impl FileToolsApp {
         }
     }
 
-    pub(crate) fn pick_files(&mut self) {
+    /// Switch back to the last tool if needed; false when it takes no files.
+    fn ready_for_files(&mut self) -> bool {
         if matches!(self.section, Section::Notes) {
             self.select_tool(self.last_tool);
         }
+        self.current_tool() != Tool::YoutubeDownload
+    }
+
+    pub(crate) fn pick_files(&mut self, ctx: &egui::Context) {
+        if !self.ready_for_files() || self.dialog_open {
+            return;
+        }
         let meta = self.current_tool().meta();
         let mut dialog = rfd::FileDialog::new().set_title(format!("Add files for {}", meta.name));
-        if let Some(directory) = self.inputs.first().and_then(|path| path.parent()) {
+        if let Some(directory) = self.inputs.first().and_then(|input| input.path.parent()) {
             dialog = dialog.set_directory(directory);
         }
         if !meta.accepts.is_empty() {
             dialog = dialog.add_filter(meta.name, meta.accepts);
         }
-        if let Some(files) = dialog.pick_files() {
-            self.add_paths(files);
-        }
+        self.ask(ctx, move || {
+            Done::Picked(dialog.pick_files().unwrap_or_default())
+        });
     }
 
-    pub(crate) fn pick_folder(&mut self) {
-        if matches!(self.section, Section::Notes) {
-            self.select_tool(self.last_tool);
+    pub(crate) fn pick_folder(&mut self, ctx: &egui::Context) {
+        if !self.ready_for_files() || self.dialog_open {
+            return;
         }
-        if let Some(directory) = rfd::FileDialog::new()
-            .set_title("Add every matching file in a folder")
-            .pick_folder()
-        {
-            self.add_paths(vec![directory]);
-        }
+        let dialog = rfd::FileDialog::new().set_title("Add every matching file in a folder");
+        self.ask(ctx, move || {
+            Done::Picked(dialog.pick_folder().into_iter().collect())
+        });
     }
 
-    fn add_paths(&mut self, paths: Vec<PathBuf>) {
-        if !matches!(self.section, Section::Tool(_)) {
+    pub(crate) fn pick_output(&mut self, ctx: &egui::Context) {
+        if self.dialog_open {
+            return;
+        }
+        let dialog = rfd::FileDialog::new().set_title("Output folder");
+        self.ask(ctx, move || Done::OutputDir(dialog.pick_folder()));
+    }
+
+    /// shortcut: the GTK dialog works from any thread on Linux; macOS would
+    /// need the async dialog.
+    fn ask(&mut self, ctx: &egui::Context, dialog: impl FnOnce() -> Done + Send + 'static) {
+        self.dialog_open = true;
+        background::spawn(self.tx.clone(), ctx.clone(), dialog);
+    }
+
+    fn add_paths(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
             return;
         }
         let accepts = self.accepts();
-        let (mut added, mut skipped) = (0usize, 0usize);
-        let mut seen: HashSet<PathBuf> = self.inputs.iter().cloned().collect();
+        self.scanning += 1;
+        background::spawn(self.tx.clone(), ctx.clone(), move || {
+            background::scan(paths, accepts)
+        });
+    }
 
-        for path in paths {
-            if path.is_dir() {
-                for entry in walkdir::WalkDir::new(&path)
-                    .max_depth(8)
-                    .into_iter()
-                    .filter_map(Result::ok)
-                {
-                    if entry.file_type().is_file() {
-                        if self.matching(entry.path(), accepts) {
-                            if seen.insert(entry.path().to_path_buf()) {
-                                self.inputs.push(entry.path().to_path_buf());
-                                added += 1;
-                            }
-                        } else {
-                            skipped += 1;
-                        }
+    fn poll_background(&mut self, ctx: &egui::Context) {
+        while let Ok(done) = self.rx.try_recv() {
+            match done {
+                Done::Toolchain(toolchain) => {
+                    self.toolchain = *toolchain;
+                    self.detecting = false;
+                    let missing = self.missing_converters().len();
+                    self.status = if missing == 0 {
+                        "All converters found".to_owned()
+                    } else {
+                        "Ready".to_owned()
+                    };
+                }
+                Done::Picked(paths) => {
+                    self.dialog_open = false;
+                    self.add_paths(ctx, paths);
+                }
+                Done::OutputDir(directory) => {
+                    self.dialog_open = false;
+                    if directory.is_some() {
+                        self.opts.output_dir = directory;
                     }
                 }
-            } else if self.matching(&path, accepts) {
-                if seen.insert(path.clone()) {
-                    self.inputs.push(path);
-                    added += 1;
+                Done::Scanned { found, skipped } => {
+                    self.scanning -= 1;
+                    self.merge(found, skipped);
                 }
-            } else {
-                skipped += 1;
             }
-        }
-
-        if added > 0 {
-            self.push_log(
-                Level::Note,
-                format!("Added {added} file{}", if added == 1 { "" } else { "s" }),
-            );
-            self.status = format!("Added {added} file{}.", plural(added));
-        }
-        if skipped > 0 {
-            let types = accepts
-                .iter()
-                .map(|extension| extension.to_uppercase())
-                .collect::<Vec<_>>()
-                .join(", ");
-            let message = if types.is_empty() {
-                format!("Skipped {skipped} file{}", plural(skipped))
-            } else {
-                format!("Skipped {skipped} file{} ({types} only)", plural(skipped))
-            };
-            self.push_log(Level::Warn, message);
         }
     }
 
-    fn matching(&self, path: &Path, accepts: &[&str]) -> bool {
-        if accepts.is_empty() {
-            return true;
-        }
-        path.extension()
-            .map(|extension| extension.to_string_lossy().to_lowercase())
-            .is_some_and(|extension| accepts.iter().any(|accepted| *accepted == extension))
+    fn merge(&mut self, found: Vec<Input>, skipped: usize) {
+        let mut seen: HashSet<PathBuf> = self.inputs.iter().map(|i| i.path.clone()).collect();
+        let before = self.inputs.len();
+        self.inputs
+            .extend(found.into_iter().filter(|i| seen.insert(i.path.clone())));
+        let added = self.inputs.len() - before;
+        self.notice = match skipped {
+            0 if added == 0 => "Nothing new to add.".to_owned(),
+            0 => String::new(),
+            n => format!("Skipped {n} file{} of another type.", plural(n)),
+        };
+        // The tool may have changed while the folders were being read.
+        self.drop_unreadable(self.current_tool());
     }
 
     fn handle_drop(&mut self, ctx: &egui::Context) {
@@ -484,10 +581,11 @@ impl FileToolsApp {
         }
         // Dropping while reading notes should behave like Add files: switch back
         // to the last tool and take the files.
-        if matches!(self.section, Section::Notes) {
-            self.select_tool(self.last_tool);
+        if self.ready_for_files() {
+            self.add_paths(ctx, dropped);
+        } else {
+            self.status = "YouTube Download takes links, not files.".to_owned();
         }
-        self.add_paths(dropped);
     }
 }
 
@@ -512,6 +610,7 @@ impl eframe::App for FileToolsApp {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_background(ctx);
         self.poll_job(ctx);
         self.notes.tick();
         // Auto-save only fires while frames keep coming; without this the last
@@ -554,6 +653,30 @@ pub(crate) fn plural(count: usize) -> &'static str {
     if count == 1 { "" } else { "s" }
 }
 
+/// Cap the log, dropping the oldest lines that are not errors.
+fn trim_log(log: &mut Vec<LogLine>) {
+    if log.len() > 600 {
+        let mut drop = 200;
+        log.retain(|line| {
+            let keep = line.level == Level::Error || drop == 0;
+            drop -= usize::from(!keep);
+            keep
+        });
+    }
+}
+
+fn summary(ok: usize, failed: usize, cancelled: bool) -> String {
+    if cancelled {
+        format!("Stopped after {ok} file{}.", plural(ok))
+    } else if failed == 0 {
+        format!("✓ {ok} done")
+    } else if ok == 0 {
+        format!("× {failed} failed")
+    } else {
+        format!("✓ {ok} done, × {failed} failed")
+    }
+}
+
 pub(crate) fn compact_path(path: &Path) -> String {
     if let Some(home) = dirs::home_dir()
         && let Ok(rest) = path.strip_prefix(&home)
@@ -564,4 +687,26 @@ pub(crate) fn compact_path(path: &Path) -> String {
         return format!("~/{}", rest.display());
     }
     path.display().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trimming_the_log_keeps_every_error() {
+        let mut log: Vec<LogLine> = (0..601)
+            .map(|n| LogLine {
+                level: if n % 100 == 0 {
+                    Level::Error
+                } else {
+                    Level::Info
+                },
+                text: n.to_string(),
+            })
+            .collect();
+        trim_log(&mut log);
+        assert_eq!(log.len(), 401);
+        assert_eq!(log.iter().filter(|l| l.level == Level::Error).count(), 7);
+    }
 }

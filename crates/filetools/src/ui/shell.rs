@@ -44,13 +44,24 @@ impl FileToolsApp {
         );
     }
 
-    fn backend_chips(&self) -> [(&'static str, bool); 4] {
+    fn converters(&self) -> [(&'static str, bool); 6] {
+        let tools = &self.toolchain;
         [
-            ("MarkItDown", self.toolchain.has_markitdown()),
-            ("Tesseract", self.toolchain.tesseract.is_some()),
-            ("Poppler", self.toolchain.has_poppler()),
-            ("Python", self.toolchain.has_python_tools()),
+            ("MarkItDown", tools.has_markitdown()),
+            ("Tesseract", tools.tesseract.is_some()),
+            ("pdftoppm (poppler)", tools.has_poppler()),
+            ("Python", tools.has_python_tools()),
+            ("ffmpeg", tools.ffmpeg.is_some()),
+            ("yt-dlp", tools.yt_dlp.is_some() || tools.uv.is_some()),
         ]
+    }
+
+    pub(crate) fn missing_converters(&self) -> Vec<&'static str> {
+        self.converters()
+            .into_iter()
+            .filter(|(_, ready)| !ready)
+            .map(|(name, _)| name)
+            .collect()
     }
 
     // ---------------------------------------------------------------- panels
@@ -98,11 +109,11 @@ impl FileToolsApp {
                 .clicked()
             {
                 ui.close();
-                self.pick_files();
+                self.pick_files(ui.ctx());
             }
             if ui.button("Add folder…").clicked() {
                 ui.close();
-                self.pick_folder();
+                self.pick_folder(ui.ctx());
             }
             let has_files = !self.inputs.is_empty();
             if ui
@@ -180,35 +191,58 @@ impl FileToolsApp {
             )
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
-                    if let Some(job) = &self.job {
+                    // The job's own tool already shows the full progress bar.
+                    let elsewhere = self
+                        .job
+                        .as_ref()
+                        .filter(|job| self.section != Section::Tool(job.tool));
+                    let mut back = None;
+                    if let Some(job) = elsewhere {
                         ui.add(egui::Spinner::new().size(13.0));
-                        ui.label(
-                            RichText::new(format!("{} · {}", job.label, job.elapsed()))
-                                .size(12.0)
-                                .color(ui.visuals().weak_text_color()),
+                        let line = format!(
+                            "{} · {} of {} · {}",
+                            job.tool.meta().name,
+                            job.done,
+                            job.total,
+                            job.elapsed()
                         );
+                        if ui
+                            .link(RichText::new(line).size(12.5))
+                            .on_hover_text("Show the running job")
+                            .clicked()
+                        {
+                            back = Some(job.tool);
+                        }
                         ui.add_space(6.0);
-                        widgets::progress(ui, job.overall(), 170.0, None);
+                        widgets::progress(ui, job.overall(), 120.0, None);
                         if ui.small_button("Cancel").clicked() {
                             job.cancel();
                         }
                     } else {
                         widgets::small_muted(ui, &self.status);
                     }
+                    if let Some(tool) = back {
+                        self.select_tool(tool);
+                    }
 
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        for (name, ready) in self.backend_chips().into_iter().rev() {
-                            let color = if ready {
-                                ui.visuals().weak_text_color()
-                            } else {
-                                ui.visuals().error_fg_color
-                            };
-                            ui.label(RichText::new(name).size(11.0).color(color))
-                                .on_hover_text(if ready {
-                                    "Available on this computer"
-                                } else {
-                                    "Not found — this tool cannot run yet"
-                                });
+                        let missing = if self.detecting {
+                            0
+                        } else {
+                            self.missing_converters().len()
+                        };
+                        if missing > 0
+                            && ui
+                                .link(
+                                    RichText::new(format!(
+                                        "{missing} converter{} missing",
+                                        plural(missing)
+                                    ))
+                                    .size(12.5),
+                                )
+                                .clicked()
+                        {
+                            self.about = true;
                         }
                     });
                 });
@@ -248,7 +282,6 @@ impl FileToolsApp {
 
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, false])
-                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
                     .id_salt("sidebar_scroll")
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
@@ -256,12 +289,7 @@ impl FileToolsApp {
                         if filter.is_empty() {
                             for category in Category::ALL {
                                 ui.add_space(6.0);
-                                ui.label(
-                                    RichText::new(category.label().to_uppercase())
-                                        .size(10.5)
-                                        .strong()
-                                        .color(ui.visuals().weak_text_color()),
-                                );
+                                widgets::group_label(ui, category.label());
                                 ui.add_space(1.0);
                                 for tool in
                                     Tool::ALL.iter().filter(|tool| tool.category() == category)
@@ -311,7 +339,7 @@ impl FileToolsApp {
                 .unwrap_or_default();
             let modal = egui::Modal::new(Id::new("delete_note")).show(ctx, |ui| {
                 ui.set_max_width(380.0);
-                ui.label(RichText::new(format!("Delete “{title}”?")).strong());
+                ui.label(RichText::new(format!("Delete “{title}”?")).family(theme::semibold()));
                 ui.add_space(4.0);
                 widgets::muted(
                     ui,
@@ -336,46 +364,64 @@ impl FileToolsApp {
         }
 
         if self.about {
-            let mut open = true;
-            egui::Window::new("About FileTools")
-                .id(Id::new("about"))
-                .open(&mut open)
-                .resizable(false)
-                .collapsible(false)
-                .default_width(420.0)
-                .show(ctx, |ui| {
-                    ui.label(RichText::new("FileTools").size(17.0).strong());
-                    ui.add_space(4.0);
+            let mut check = false;
+            let mut close = false;
+            // Scrolls, so it still fits the smallest window.
+            let height = ctx.content_rect().height() - 170.0;
+            let modal = egui::Modal::new(Id::new("about")).show(ctx, |ui| {
+                ui.set_width(440.0);
+                ui.label(RichText::new("About FileTools").family(theme::semibold()));
+                ui.add_space(8.0);
+                egui::ScrollArea::vertical()
+                    .max_height(height)
+                    .show(ui, |ui| {
                     widgets::muted(
                         ui,
-                        "Conversions run on this computer. Nothing is uploaded.",
+                        "Everything runs on this computer. Only YouTube Download uses the network.",
                     );
                     ui.add_space(12.0);
-                    egui::Grid::new("about_backends")
-                        .num_columns(2)
-                        .spacing([24.0, 6.0])
-                        .show(ui, |ui| {
-                            for (name, ready) in self.backend_chips() {
+                    for (name, ready) in self.converters() {
+                        let name = name.strip_prefix("pdftoppm ").map_or(name, |_| "Poppler");
+                        egui::Sides::new().show(
+                            ui,
+                            |ui| {
                                 ui.label(name);
-                                if ready {
-                                    widgets::small_muted(ui, "found");
+                            },
+                            |ui| {
+                                if self.detecting {
+                                    widgets::small_muted(ui, "checking…");
+                                } else if ready {
+                                    widgets::small_muted(ui, "✓ found");
                                 } else {
                                     ui.label(
-                                        RichText::new("missing")
-                                            .size(11.5)
+                                        RichText::new("× missing")
+                                            .small()
                                             .color(ui.visuals().error_fg_color),
                                     );
                                 }
-                                ui.end_row();
-                            }
-                        });
-                    ui.add_space(12.0);
-                    widgets::small_muted(
-                        ui,
-                        "MarkItDown, pdf2docx, PyMuPDF, Tesseract, poppler and the Rust crates keep their own licences.",
-                    );
+                            },
+                        );
+                        if !ready && !self.detecting {
+                            let key = if name == "Poppler" { "poppler" } else { name };
+                            widgets::command(ui, crate::catalog::install_command(key));
+                        }
+                    }
+                        ui.add_space(12.0);
+                        widgets::small_muted(
+                            ui,
+                            "MarkItDown, pdf2docx, PyMuPDF, Tesseract, poppler, FFmpeg, yt-dlp and the Rust crates keep their own licences.",
+                        );
+                    });
+                ui.add_space(12.0);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    close = ui.button("Close").clicked();
+                    check = ui.button("Check again").clicked();
                 });
-            self.about = open;
+            });
+            if check {
+                self.detect(ctx);
+            }
+            self.about = !(close || modal.should_close());
         }
     }
 }

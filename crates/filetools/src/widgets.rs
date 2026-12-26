@@ -58,7 +58,7 @@ pub fn fade_in(ui: &mut Ui, key: impl Hash + std::fmt::Debug) {
     let key = Id::new(key);
     let now = ui.input(|input| input.time);
     let since = ui.data_mut(|data| {
-        let state = data.get_temp_mut_or(Id::new("fade-in"), (key, f64::NEG_INFINITY));
+        let state = data.get_temp_mut_or(ui.id().with("fade-in"), (key, f64::NEG_INFINITY));
         if state.0 != key {
             *state = (key, now);
         }
@@ -113,13 +113,16 @@ pub fn nav_item(ui: &mut Ui, selected: bool, label: &str) -> egui::Response {
         );
     }
 
-    painter.text(
-        rect.left_center() + vec2(10.0, 0.0),
-        egui::Align2::LEFT_CENTER,
-        label,
+    // One line, with an ellipsis for names longer than the row.
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        label.to_owned(),
         FontId::proportional(13.5),
         visuals.text_color(),
     );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 18.0);
+    let galley = painter.layout_job(job);
+    let at = rect.left_center() + vec2(10.0, -galley.size().y / 2.0);
+    painter.galley(at, galley, visuals.text_color());
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, selected, label)
     });
@@ -157,4 +160,28 @@ pub fn panel_frame(ui: &Ui) -> egui::Frame {
         ))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(egui::Margin::same(10))
+}
+
+/// A small semibold heading for a group in a side list.
+pub fn group_label(ui: &mut Ui, title: &str) {
+    ui.label(
+        RichText::new(title)
+            .size(13.0)
+            .family(theme::semibold())
+            .color(ui.visuals().weak_text_color()),
+    );
+}
+
+/// A shell command in monospace with a button that copies it.
+pub fn command(ui: &mut Ui, command: &str) {
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Copy command").clicked() {
+                ui.ctx().copy_text(command.to_owned());
+            }
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(command).monospace().size(12.5)).wrap());
+            });
+        });
+    });
 }

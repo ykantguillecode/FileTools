@@ -379,6 +379,11 @@ pub fn reveal(path: &Path) {
     let _ = opener::open(target);
 }
 
+/// Open a file with the desktop's default program.
+pub fn open(path: &Path) {
+    let _ = opener::open(path);
+}
+
 /// Replace characters that are not allowed in a file name.
 pub fn sanitise(name: &str) -> String {
     let cleaned: String = name

@@ -1,30 +1,61 @@
 use egui::{Align, Layout, RichText};
 
-use crate::catalog::Tool;
+use crate::catalog::{self, Tool};
+use crate::theme;
 use crate::widgets;
 use filetools_core::Level;
 use filetools_core::sys;
 
 use crate::app::*;
 
+const ROW: f32 = 28.0;
+/// Widest a tool page grows.
+const WIDTH: f32 = 760.0;
+
 impl FileToolsApp {
     pub(crate) fn tool_view(&mut self, ui: &mut egui::Ui, tool: Tool) {
-        let meta = tool.meta();
-        let missing = tool.missing(&self.toolchain);
-        let blocked = self.blocked_reason(tool);
-
         ui.add_space(18.0);
-        egui::Sides::new().show(
+        // Header and body share one width, so the button lines up with the lists.
+        ui.scope(|ui| {
+            ui.set_max_width(ui.available_width().min(WIDTH));
+            self.header(ui, tool);
+        });
+        ui.add_space(10.0);
+        ui.separator();
+
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .id_salt(("tool_scroll", tool))
+            .show(ui, |ui| {
+                ui.set_max_width(ui.available_width().min(WIDTH));
+                self.dependency_callout(ui, tool);
+                if tool == Tool::YoutubeDownload {
+                    self.links_section(ui);
+                } else {
+                    self.files_section(ui, tool);
+                }
+                self.options_section(ui, tool);
+                self.output_section(ui, tool);
+                if tool == self.log_tool {
+                    self.activity_section(ui);
+                }
+                ui.add_space(24.0);
+            });
+    }
+
+    fn header(&mut self, ui: &mut egui::Ui, tool: Tool) {
+        let meta = tool.meta();
+        let blocked = self.blocked_reason(tool);
+        let running_here = self.job.as_ref().is_some_and(|job| job.tool == tool);
+        egui::Sides::new().shrink_left().truncate().show(
             ui,
             |ui| {
-                ui.horizontal(|ui| {
-                    ui.heading(meta.name);
-                    ui.add_space(4.0);
-                    widgets::small_muted(ui, meta.output);
-                });
+                ui.heading(meta.name);
+                ui.add_space(4.0);
+                widgets::small_muted(ui, meta.output);
             },
             |ui| {
-                if self.job.is_some() {
+                if running_here {
                     if ui.button("Cancel").clicked()
                         && let Some(job) = &self.job
                     {
@@ -54,39 +85,71 @@ impl FileToolsApp {
             );
         });
 
-        if !missing.is_empty() {
-            ui.add_space(8.0);
-            ui.label(
-                RichText::new(format!(
-                    "Missing {}. Install it, then restart FileTools.",
-                    missing.join(", ")
-                ))
-                .size(13.0)
-                .color(ui.visuals().error_fg_color),
-            );
-        }
-
-        if let Some(job) = &self.job {
+        if running_here && let Some(job) = &self.job {
             ui.add_space(12.0);
             let width = ui.available_width().min(620.0);
             widgets::progress(ui, job.overall(), width, Some(job.summary()));
         }
+    }
 
-        ui.add_space(10.0);
-        ui.separator();
+    fn dependency_callout(&mut self, ui: &mut egui::Ui, tool: Tool) {
+        let missing = self.missing(tool);
+        if missing.is_empty() {
+            return;
+        }
+        let mut commands: Vec<&str> = missing
+            .iter()
+            .map(|name| catalog::install_command(name))
+            .collect();
+        commands.dedup();
 
-        egui::ScrollArea::vertical()
-            .auto_shrink([false, false])
-            .id_salt(("tool_scroll", tool))
+        ui.add_space(12.0);
+        widgets::panel_frame(ui)
+            .stroke(egui::Stroke::new(1.0, theme::RED))
             .show(ui, |ui| {
-                let width = ui.available_width().min(760.0);
-                ui.set_max_width(width);
-                self.files_section(ui, tool);
-                self.options_section(ui, tool);
-                self.output_section(ui);
-                self.activity_section(ui);
-                ui.add_space(24.0);
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(format!("! Missing {}", missing.join(", ")))
+                        .family(theme::semibold()),
+                );
+                widgets::small_muted(ui, "Run this in a terminal, then press Check again.");
+                ui.add_space(4.0);
+                for command in commands {
+                    widgets::command(ui, command);
+                }
+                ui.add_space(4.0);
+                if ui.button("Check again").clicked() {
+                    self.detect(ui.ctx());
+                }
             });
+    }
+
+    fn links_section(&mut self, ui: &mut egui::Ui) {
+        widgets::section(ui, "Links");
+        ui.add(
+            egui::TextEdit::multiline(&mut self.links)
+                .desired_width(f32::INFINITY)
+                .desired_rows(3)
+                .hint_text("Paste YouTube links, one per line"),
+        );
+        ui.add_space(4.0);
+        let (links, bad) = self.parsed_links();
+        if bad > 0 {
+            ui.label(
+                RichText::new(format!(
+                    "× {bad} line{} not a YouTube video or playlist link",
+                    if bad == 1 { " is" } else { "s are" }
+                ))
+                .small()
+                .color(ui.visuals().error_fg_color),
+            );
+        } else if !links.is_empty() {
+            widgets::small_muted(ui, format!("✓ {} link{}", links.len(), plural(links.len())));
+        }
+        widgets::small_muted(
+            ui,
+            "A playlist page downloads the whole playlist. A video link downloads only that video.",
+        );
     }
 
     fn files_section(&mut self, ui: &mut egui::Ui, tool: Tool) {
@@ -100,22 +163,12 @@ impl FileToolsApp {
         egui::Sides::new().show(
             ui,
             |ui| {
-                ui.horizontal(|ui| {
-                    widgets::small_muted(
-                        ui,
-                        format!("{count} file{}", if count == 1 { "" } else { "s" }),
-                    );
-                    if !meta.accepts.is_empty() {
-                        widgets::small_muted(
-                            ui,
-                            meta.accepts
-                                .iter()
-                                .map(|extension| extension.to_uppercase())
-                                .collect::<Vec<_>>()
-                                .join(" · "),
-                        );
-                    }
-                });
+                if self.scanning > 0 {
+                    ui.add(egui::Spinner::new().size(13.0));
+                    widgets::small_muted(ui, "Scanning…");
+                } else {
+                    widgets::small_muted(ui, format!("{count} file{}", plural(count)));
+                }
             },
             |ui| {
                 if ui.button("Add files").clicked() {
@@ -131,68 +184,86 @@ impl FileToolsApp {
         );
 
         if add {
-            self.pick_files();
+            self.pick_files(ui.ctx());
         }
         if add_folder {
-            self.pick_folder();
+            self.pick_folder(ui.ctx());
         }
         if clear {
             self.inputs.clear();
+            self.notice.clear();
+        }
+        if !self.notice.is_empty() {
+            widgets::small_muted(ui, &self.notice);
         }
 
         ui.add_space(8.0);
+        if self.inputs.is_empty() {
+            if drop_area(ui, meta.accepts).clicked() {
+                self.pick_files(ui.ctx());
+            }
+            return;
+        }
+
+        let ordered = matches!(tool, Tool::MergePdf | Tool::ImagesToPdf);
+        let count = self.inputs.len();
         widgets::panel_frame(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            if count == 0 {
-                ui.add_space(16.0);
-                ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Drop files here").size(13.5));
-                    ui.add_space(2.0);
-                    widgets::small_muted(ui, "or use Add files above");
+            let mut remove = None;
+            let mut swap = None;
+            egui::ScrollArea::vertical()
+                .max_height(6.5 * ROW)
+                .auto_shrink([false, true])
+                .id_salt(("file_list", tool))
+                .show_rows(ui, ROW, count, |ui, range| {
+                    for index in range {
+                        let input = &self.inputs[index];
+                        row(
+                            ui,
+                            index,
+                            &sys::file_name(&input.path),
+                            &input.path.display().to_string(),
+                            |ui| {
+                                if ui.small_button("Remove").clicked() {
+                                    remove = Some(index);
+                                }
+                                if ordered {
+                                    let down = egui::Button::new("↓").small();
+                                    if ui
+                                        .add_enabled(index + 1 < count, down)
+                                        .on_hover_text("Move down")
+                                        .clicked()
+                                    {
+                                        swap = Some((index, index + 1));
+                                    }
+                                    let up = egui::Button::new("↑").small();
+                                    if ui
+                                        .add_enabled(index > 0, up)
+                                        .on_hover_text("Move up")
+                                        .clicked()
+                                    {
+                                        swap = Some((index, index - 1));
+                                    }
+                                }
+                                widgets::small_muted(ui, sys::human_size(input.size));
+                            },
+                        );
+                    }
                 });
-                ui.add_space(16.0);
-            } else {
-                let mut remove = None;
-                let weak = ui.visuals().weak_text_color();
-                egui::ScrollArea::vertical()
-                    .max_height(184.0)
-                    .auto_shrink([false, true])
-                    .id_salt(("file_list", tool))
-                    .show_rows(ui, 26.0, count, |ui, range| {
-                        for index in range {
-                            let path = &self.inputs[index];
-                            ui.push_id(index, |ui| {
-                                ui.set_height(24.0);
-                                ui.horizontal(|ui| {
-                                    let name = sys::file_name(path);
-                                    let size = std::fs::metadata(path)
-                                        .map(|metadata| sys::human_size(metadata.len()))
-                                        .unwrap_or_default();
-                                    ui.label(RichText::new(&name).size(13.0))
-                                        .on_hover_text(path.display().to_string());
-                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                        if ui.small_button("Remove").clicked() {
-                                            remove = Some(index);
-                                        }
-                                        ui.label(RichText::new(size).size(11.0).color(weak));
-                                    });
-                                });
-                            });
-                        }
-                    });
-                if let Some(index) = remove {
-                    self.inputs.remove(index);
-                }
+            if let Some(index) = remove {
+                self.inputs.remove(index);
+            }
+            if let Some((a, b)) = swap {
+                self.inputs.swap(a, b);
             }
         });
     }
 
-    fn output_section(&mut self, ui: &mut egui::Ui) {
+    fn output_section(&mut self, ui: &mut egui::Ui, tool: Tool) {
         widgets::section(ui, "Output");
-        let mut choose = false;
-        let mut use_source = false;
+        let youtube = tool == Tool::YoutubeDownload;
 
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             widgets::field(ui, "Folder");
             match &self.opts.output_dir {
                 Some(directory) => {
@@ -203,28 +274,29 @@ impl FileToolsApp {
                     );
                 }
                 None => {
-                    widgets::small_muted(ui, "Next to each source file");
+                    widgets::small_muted(
+                        ui,
+                        if youtube {
+                            "Your Downloads folder"
+                        } else {
+                            "Next to each source file"
+                        },
+                    );
                 }
             }
             ui.add_space(4.0);
             if ui.button("Choose…").clicked() {
-                choose = true;
+                self.pick_output(ui.ctx());
             }
-            if self.opts.output_dir.is_some() && ui.button("Use source").clicked() {
-                use_source = true;
+            let reset = if youtube {
+                "Use Downloads"
+            } else {
+                "Use source"
+            };
+            if self.opts.output_dir.is_some() && ui.button(reset).clicked() {
+                self.opts.output_dir = None;
             }
         });
-
-        if choose
-            && let Some(directory) = rfd::FileDialog::new()
-                .set_title("Output folder")
-                .pick_folder()
-        {
-            self.opts.output_dir = Some(directory);
-        }
-        if use_source {
-            self.opts.output_dir = None;
-        }
 
         ui.add_space(6.0);
         ui.checkbox(&mut self.opts.overwrite, "Overwrite existing files")
@@ -237,76 +309,149 @@ impl FileToolsApp {
         }
         widgets::section(ui, "Activity");
 
+        let running = self.job.is_some();
         let mut clear = false;
-        let mut open_folder = false;
         egui::Sides::new().show(
             ui,
-            |ui| {
-                let written = self.outputs.len();
-                widgets::small_muted(
-                    ui,
-                    if written == 0 {
-                        "No files written".to_owned()
-                    } else {
-                        format!(
-                            "{written} file{} written",
-                            if written == 1 { "" } else { "s" }
-                        )
-                    },
-                );
+            |ui| match &self.summary {
+                Some(summary) => {
+                    ui.label(RichText::new(summary).family(theme::semibold()));
+                }
+                None => {
+                    let written = self.outputs.len();
+                    widgets::small_muted(ui, format!("{written} file{} written", plural(written)));
+                }
             },
             |ui| {
-                if !self.outputs.is_empty() && ui.button("Open output folder").clicked() {
-                    open_folder = true;
-                }
-                if !self.log.is_empty() && ui.small_button("Clear").clicked() {
+                if !running && ui.small_button("Clear").clicked() {
                     clear = true;
                 }
             },
         );
-
-        if open_folder && let Some(directory) = self.outputs.last().and_then(|path| path.parent()) {
-            sys::reveal(directory);
-        }
         if clear {
             self.log.clear();
+            self.outputs.clear();
+            self.summary = None;
+            return;
         }
 
         ui.add_space(8.0);
         widgets::panel_frame(ui).show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let weak = ui.visuals().weak_text_color();
-            let text_color = ui.visuals().text_color();
-            let error = ui.visuals().error_fg_color;
-            let warn = ui.visuals().warn_fg_color;
+            let visuals = ui.visuals();
+            let weak = visuals.weak_text_color();
+            let text_color = visuals.text_color();
+            let error = visuals.error_fg_color;
+            let height = ui.text_style_height(&egui::TextStyle::Small);
+            // A finished log starts at the top, where the failures are.
             egui::ScrollArea::vertical()
-                .max_height(220.0)
+                .max_height(180.0)
                 .auto_shrink([false, true])
-                .stick_to_bottom(true)
-                .id_salt("activity_log")
-                .show(ui, |ui| {
-                    for line in &self.log {
-                        let color = match line.level {
-                            Level::Error => error,
-                            Level::Warn => warn,
-                            Level::Note => weak,
-                            _ => text_color,
+                .stick_to_bottom(running)
+                .id_salt(("activity_log", running))
+                .show_rows(ui, height, self.log.len(), |ui, range| {
+                    for line in &self.log[range] {
+                        let (mark, color) = match line.level {
+                            Level::Error => ("× ", error),
+                            Level::Warn => ("! ", text_color),
+                            Level::Note => ("", weak),
+                            _ => ("", text_color),
                         };
-                        ui.label(RichText::new(&line.text).size(12.5).color(color));
+                        let text = format!("{mark}{}", line.text.replace('\n', " "));
+                        ui.add(
+                            egui::Label::new(RichText::new(text).small().color(color)).truncate(),
+                        )
+                        .on_hover_text(&line.text);
                     }
-                    if !self.outputs.is_empty() {
-                        ui.add_space(4.0);
-                        for path in self.outputs.iter().rev().take(8) {
-                            ui.label(
-                                RichText::new(path.display().to_string())
-                                    .size(11.5)
-                                    .monospace()
-                                    .color(weak),
-                            )
-                            .on_hover_text("Written file");
-                        }
+                });
+        });
+
+        if self.outputs.is_empty() {
+            return;
+        }
+        ui.add_space(8.0);
+        widgets::panel_frame(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .max_height(5.5 * ROW)
+                .auto_shrink([false, true])
+                .id_salt("written_files")
+                .show_rows(ui, ROW, self.outputs.len(), |ui, range| {
+                    for index in range {
+                        let path = &self.outputs[index];
+                        row(
+                            ui,
+                            index,
+                            &sys::file_name(path),
+                            &path.display().to_string(),
+                            |ui| {
+                                if ui.small_button("Show in folder").clicked() {
+                                    sys::reveal(path);
+                                }
+                                if ui.small_button("Open").clicked() {
+                                    sys::open(path);
+                                }
+                            },
+                        );
                     }
                 });
         });
     }
+}
+
+/// One list row: controls on the right, the name truncated in what is left.
+fn row(
+    ui: &mut egui::Ui,
+    index: usize,
+    name: &str,
+    hover: &str,
+    controls: impl FnOnce(&mut egui::Ui),
+) {
+    ui.push_id(index, |ui| {
+        let size = egui::vec2(ui.available_width(), ROW);
+        ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+            ui.set_min_height(ROW);
+            controls(ui);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.add(egui::Label::new(RichText::new(name).size(13.5)).truncate())
+                    .on_hover_text(hover);
+            });
+        });
+    });
+}
+
+/// The empty file list: a large target that opens the file dialog.
+fn drop_area(ui: &mut egui::Ui, accepts: &[&str]) -> egui::Response {
+    let types = if accepts.is_empty() {
+        "Any file".to_owned()
+    } else {
+        accepts
+            .iter()
+            .map(|extension| extension.to_uppercase())
+            .collect::<Vec<_>>()
+            .join(" · ")
+    };
+    let response = ui
+        .scope_builder(egui::UiBuilder::new().sense(egui::Sense::click()), |ui| {
+            let mut frame = widgets::panel_frame(ui);
+            if ui.response().hovered() || ui.response().has_focus() {
+                frame = frame.stroke(egui::Stroke::new(1.0, theme::RED));
+            }
+            frame.show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.add_space(16.0);
+                ui.vertical_centered(|ui| {
+                    let text = RichText::new("Drop files here or click to choose");
+                    ui.add(egui::Label::new(text).selectable(false));
+                    ui.add_space(2.0);
+                    let types = RichText::new(types).small().weak();
+                    ui.add(egui::Label::new(types).selectable(false));
+                });
+                ui.add_space(16.0);
+            });
+        })
+        .response;
+    response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, "Choose files"));
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

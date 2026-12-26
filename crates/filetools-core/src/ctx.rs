@@ -176,7 +176,7 @@ impl<'a> Ctx<'a> {
     pub fn program(&self, program: Option<&Path>, label: &str) -> Result<PathBuf, String> {
         program
             .map(Path::to_path_buf)
-            .ok_or_else(|| format!("{label} was not found. Install it, then restart FileTools."))
+            .ok_or_else(|| format!("{label} was not found. Install it, then press Check again."))
     }
 
     /// `document.pdf` in the output folder, uniquified unless overwriting.

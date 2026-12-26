@@ -140,7 +140,7 @@ fn apply(style: &mut egui::Style, dark: bool) {
         widget.weak_bg_fill = fill;
         widget.bg_stroke = Stroke::new(1.0, border);
         widget.fg_stroke = Stroke::new(1.0, p.text);
-        widget.corner_radius = egui::CornerRadius::same(6);
+        widget.corner_radius = egui::CornerRadius::same(4);
     }
 
     visuals.window_stroke = Stroke::new(1.0, p.divider);

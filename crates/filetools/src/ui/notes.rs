@@ -20,7 +20,7 @@ impl FileToolsApp {
                 egui::Sides::new().show(
                     ui,
                     |ui| {
-                        ui.label(RichText::new("Notes").size(13.0).strong());
+                        widgets::group_label(ui, "Notes");
                     },
                     |ui| {
                         if ui.small_button("New note").clicked() {
@@ -183,7 +183,8 @@ impl FileToolsApp {
             );
             if let Some(path) = &self.notes.selected {
                 widgets::small_muted(ui, "·");
-                widgets::small_muted(ui, sys::file_name(path));
+                let name = RichText::new(sys::file_name(path)).small().weak();
+                ui.add(egui::Label::new(name).truncate());
             }
         });
     }

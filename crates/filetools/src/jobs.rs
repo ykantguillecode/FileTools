@@ -17,7 +17,6 @@ pub struct JobState {
     pub rx: Receiver<Event>,
     cancel: Arc<AtomicBool>,
     pub started: Instant,
-    #[allow(dead_code)] // read once progress is shown only on the job's own tool
     pub tool: Tool,
     pub done: usize,
     /// Units of work: the number of files, or 1 for a tool that takes them all.

@@ -170,7 +170,7 @@ impl Tool {
                 category: Category::Pdf,
                 name: "Merge PDFs",
                 blurb: "Join several PDFs into one document.",
-                detail: "Files are joined in the order shown above. Bookmarks and page labels stay with their pages.",
+                detail: "Files are joined in the order shown below. Bookmarks and page labels stay with their pages.",
                 action: "Merge PDFs",
                 accepts: &["pdf"],
                 output: "PDF (.pdf)",
@@ -210,9 +210,11 @@ impl Tool {
                 category: Category::Images,
                 name: "Convert Images",
                 blurb: "Change format, quality or maximum size.",
-                detail: "Converts in one pass and optionally caps the longest side. JPEG keeps its quality setting; WebP is written losslessly.",
+                detail: "Converts in one pass and optionally caps the longest side. WebP is lossless. AVIF needs ffmpeg and loses transparency, ICO is at most 256 px, and animated GIFs keep only the first frame.",
                 action: "Convert images",
-                accepts: &["png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"],
+                accepts: &[
+                    "png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif", "ico", "avif",
+                ],
                 output: "Image files",
                 group: false,
             },
@@ -220,9 +222,11 @@ impl Tool {
                 category: Category::Images,
                 name: "Resize Images",
                 blurb: "Scale images down to a maximum side.",
-                detail: "Images larger than the limit are scaled with Lanczos filtering and kept in proportion. Smaller images are copied unchanged.",
+                detail: "Images larger than the limit are scaled with Lanczos filtering and kept in proportion. Smaller images are copied unchanged. AVIF loses transparency and animated GIFs keep only the first frame.",
                 action: "Resize images",
-                accepts: &["png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif"],
+                accepts: &[
+                    "png", "jpg", "jpeg", "webp", "tif", "tiff", "bmp", "gif", "ico", "avif",
+                ],
                 output: "Image files",
                 group: false,
             },
@@ -350,6 +354,21 @@ impl Tool {
 
     pub fn category(self) -> Category {
         self.meta().category
+    }
+}
+
+/// How to install one of the backends named by [`Tool::missing`].
+pub fn install_command(missing: &str) -> &'static str {
+    if missing.contains("poppler") {
+        return "sudo apt install poppler-utils";
+    }
+    match missing {
+        "Tesseract" => "sudo apt install tesseract-ocr",
+        "ffmpeg" => "sudo apt install ffmpeg",
+        // Only reported when uv is missing too, so use pipx.
+        "yt-dlp" => "sudo apt install pipx && pipx install \"yt-dlp[default]\"",
+        "MarkItDown" => "sudo apt install pipx && pipx install \"markitdown[all]\"",
+        _ => "sudo apt install python3",
     }
 }
 

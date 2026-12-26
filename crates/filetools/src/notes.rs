@@ -13,11 +13,13 @@ pub struct Notes {
     pub notes: Vec<Note>,
     pub selected: Option<PathBuf>,
     pub buffer: String,
-    saved: String,
     pub title: String,
     pub preview: bool,
     pub status: String,
     last_edit: Option<Instant>,
+    /// Cached so that no frame has to compare or count the whole buffer.
+    dirty: bool,
+    words: usize,
 }
 
 impl Notes {
@@ -34,11 +36,12 @@ impl Notes {
             notes: Vec::new(),
             selected: None,
             buffer: String::new(),
-            saved: String::new(),
             title: String::new(),
             preview: false,
             status: String::new(),
             last_edit: None,
+            dirty: false,
+            words: 0,
         };
         match std::fs::create_dir_all(&notes.dir) {
             Ok(()) => notes.refresh(),
@@ -90,7 +93,8 @@ impl Notes {
                     .map(|stem| stem.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 self.buffer = text;
-                self.saved = self.buffer.clone();
+                self.dirty = false;
+                self.words = self.buffer.split_whitespace().count();
                 self.selected = Some(path);
                 self.last_edit = None;
                 self.status.clear();
@@ -120,7 +124,7 @@ impl Notes {
             index += 1;
         };
         self.buffer = "# Untitled\n\n".to_owned();
-        self.saved = String::new();
+        self.mark_edited();
         self.selected = Some(path.clone());
         self.title = "Untitled".to_owned();
         self.preview = false;
@@ -133,12 +137,12 @@ impl Notes {
         let Some(path) = self.selected.clone() else {
             return;
         };
-        if self.buffer == self.saved {
+        if !self.dirty {
             return;
         }
         match std::fs::write(&path, &self.buffer) {
             Ok(()) => {
-                self.saved = self.buffer.clone();
+                self.dirty = false;
                 self.status = "Saved".to_owned();
             }
             Err(error) => self.status = format!("Could not save the note: {error}"),
@@ -157,14 +161,16 @@ impl Notes {
 
     pub fn mark_edited(&mut self) {
         self.last_edit = Some(Instant::now());
+        self.dirty = true;
+        self.words = self.buffer.split_whitespace().count();
     }
 
     pub fn is_dirty(&self) -> bool {
-        self.buffer != self.saved
+        self.dirty
     }
 
     pub fn words(&self) -> usize {
-        self.buffer.split_whitespace().count()
+        self.words
     }
 
     pub fn delete(&mut self, path: &Path) {
@@ -173,7 +179,8 @@ impl Notes {
                 if self.selected.as_deref() == Some(path) {
                     self.selected = None;
                     self.buffer.clear();
-                    self.saved.clear();
+                    self.dirty = false;
+                    self.words = 0;
                     self.title.clear();
                 }
                 self.refresh();

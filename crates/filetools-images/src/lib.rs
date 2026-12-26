@@ -1,8 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::sys;
-use crate::tools::Ctx;
+use filetools_core::{Ctx, sys};
 use image::{DynamicImage, ImageFormat};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,10 +57,10 @@ pub fn convert(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let image = image::open(file).map_err(|error| format!("could not read the image: {error}"))?;
     let image = limit_size(image, ctx.opts.max_dimension);
     let format = match ctx.opts.image_format {
-        crate::options::OutFormat::Keep => format_from_path(file),
-        crate::options::OutFormat::Png => Format::Png,
-        crate::options::OutFormat::Jpeg => Format::Jpeg,
-        crate::options::OutFormat::Webp => Format::Webp,
+        filetools_core::options::OutFormat::Keep => format_from_path(file),
+        filetools_core::options::OutFormat::Png => Format::Png,
+        filetools_core::options::OutFormat::Jpeg => Format::Jpeg,
+        filetools_core::options::OutFormat::Webp => Format::Webp,
     };
 
     let target = ctx.output(file, format.extension());

@@ -6,12 +6,10 @@ mod chrome;
 mod jobs;
 mod md;
 mod notes;
-mod options;
 #[cfg(test)]
 mod smoke;
-mod sys;
 mod theme;
-mod tools;
+mod ui;
 mod widgets;
 
 fn main() -> eframe::Result {

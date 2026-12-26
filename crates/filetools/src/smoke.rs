@@ -7,10 +7,11 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
-use crate::jobs::Event;
-use crate::options::Options;
-use crate::sys::Toolchain;
-use crate::tools::{self, Ctx};
+use crate::jobs;
+use filetools_core::Ctx;
+use filetools_core::Event;
+use filetools_core::options::Options;
+use filetools_core::sys::Toolchain;
 
 fn toolchain() -> Toolchain {
     Toolchain::detect()
@@ -109,7 +110,7 @@ impl Run {
                 &self.cancel,
                 &mut emit,
             );
-            tools::run_one(tool, file, &mut ctx)
+            jobs::run_one(tool, file, &mut ctx)
         };
         self.logs.extend(logs.iter().cloned());
         result
@@ -131,7 +132,7 @@ impl Run {
                 &self.cancel,
                 &mut emit,
             );
-            tools::run_group(tool, files, &mut ctx)
+            jobs::run_group(tool, files, &mut ctx)
         };
         self.logs.extend(logs.iter().cloned());
         result
@@ -371,7 +372,7 @@ fn text_and_file_tools_work() {
 
 #[test]
 fn page_ranges_parse() {
-    use crate::tools::pdf::page_selection;
+    use filetools_documents::pdf::page_selection;
 
     assert_eq!(page_selection("", 5).unwrap(), vec![1, 2, 3, 4, 5]);
     assert_eq!(page_selection("2-3, 5", 5).unwrap(), vec![2, 3, 5]);
@@ -417,9 +418,9 @@ fn cancelling_stops_a_running_command() {
     command.arg("5");
 
     let started = std::time::Instant::now();
-    let result = crate::sys::run_capture_with_cancel(command, &cancel);
+    let result = filetools_core::sys::run_capture_with_cancel(command, &cancel);
 
-    assert_eq!(result.unwrap_err(), crate::tools::CANCELLED);
+    assert_eq!(result.unwrap_err(), filetools_core::CANCELLED);
     assert!(
         started.elapsed() < std::time::Duration::from_secs(2),
         "cancel took {:?}",
@@ -429,7 +430,7 @@ fn cancelling_stops_a_running_command() {
 
 #[test]
 fn docx_page_span_rejects_sparse_ranges() {
-    use crate::tools::convert::docx_page_span;
+    use filetools_documents::convert::docx_page_span;
 
     assert_eq!(docx_page_span(&[2, 3, 4], 5).unwrap(), (2, 4));
     assert_eq!(docx_page_span(&[1, 2, 3], 3).unwrap(), (1, 3));

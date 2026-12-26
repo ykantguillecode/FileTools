@@ -1,3 +1,4 @@
+use filetools_core::sys;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -186,7 +187,7 @@ impl Notes {
         let Some(current) = self.selected.clone() else {
             return;
         };
-        let cleaned = sanitise(new_title);
+        let cleaned = sys::sanitise(new_title);
         if cleaned.is_empty() {
             self.status = "A note needs a name.".to_owned();
             return;
@@ -263,15 +264,4 @@ mod tests {
         assert!(notes.selected.is_none());
         assert!(!path.exists());
     }
-}
-
-fn sanitise(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|character| match character {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '-',
-            other => other,
-        })
-        .collect();
-    cleaned.trim().trim_matches('.').to_owned()
 }

@@ -58,6 +58,21 @@ impl Default for Options {
     }
 }
 
+impl Options {
+    /// The search pattern described by `find`, `use_regex` and `case_sensitive`.
+    pub fn regex(&self) -> Result<regex::Regex, String> {
+        let pattern = if self.use_regex {
+            self.find.clone()
+        } else {
+            regex::escape(&self.find)
+        };
+        regex::RegexBuilder::new(&pattern)
+            .case_insensitive(!self.case_sensitive)
+            .build()
+            .map_err(|error| format!("That pattern is not valid: {error}"))
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum OutFormat {
     Keep,

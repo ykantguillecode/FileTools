@@ -1,0 +1,10 @@
+[package]
+name = "filetools-images"
+description = "Image tools for FileTools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+filetools-core.workspace = true
+image.workspace = true

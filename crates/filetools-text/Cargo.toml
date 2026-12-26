@@ -1,0 +1,11 @@
+[package]
+name = "filetools-text"
+description = "Text tools for FileTools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+filetools-core.workspace = true
+regex.workspace = true
+chardetng.workspace = true

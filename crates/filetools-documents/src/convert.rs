@@ -1,7 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::sys;
-use crate::tools::{CANCELLED, Ctx};
+use filetools_core::{CANCELLED, Ctx, sys};
 
 pub fn to_markdown(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let target = ctx.output(file, "md");
@@ -51,8 +50,8 @@ pub fn pdf_to_docx(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     // Only a real range needs a page count (and the pdfinfo process behind it).
     let range = ctx.opts.page_range.trim();
     if !range.is_empty() {
-        let pages = crate::tools::pdf::page_count(file, ctx)?;
-        let selection = crate::tools::pdf::page_selection(range, pages)?;
+        let pages = crate::pdf::page_count(file, ctx)?;
+        let selection = crate::pdf::page_selection(range, pages)?;
         let (first, last) = docx_page_span(&selection, pages)?;
         args.push(first.to_string());
         args.push(last.to_string());
@@ -190,5 +189,5 @@ fn script_path(name: &str, source: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-const PDF_DOCX_SCRIPT: &str = include_str!("../../scripts/pdf_to_docx.py");
-const IMAGES_TO_PDF_SCRIPT: &str = include_str!("../../scripts/images_to_pdf.py");
+const PDF_DOCX_SCRIPT: &str = include_str!("../scripts/pdf_to_docx.py");
+const IMAGES_TO_PDF_SCRIPT: &str = include_str!("../scripts/images_to_pdf.py");

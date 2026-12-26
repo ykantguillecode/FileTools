@@ -11,7 +11,7 @@ arch="$(dpkg --print-architecture)"
 root="target/deb-root"
 output="dist/${package}_${deb_version}_${arch}.deb"
 
-cargo build --release
+cargo build --release -p filetools
 
 rm -rf "$root"
 install -Dm755 target/release/filetools "$root/usr/bin/filetools"

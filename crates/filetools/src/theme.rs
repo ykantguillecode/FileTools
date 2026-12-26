@@ -33,7 +33,7 @@ fn font_definitions() -> FontDefinitions {
     fonts.font_data.insert(
         "inter".to_owned(),
         Arc::new(FontData::from_static(include_bytes!(
-            "../assets/fonts/Inter-Regular.otf"
+            "../../../assets/fonts/Inter-Regular.otf"
         ))),
     );
     fonts

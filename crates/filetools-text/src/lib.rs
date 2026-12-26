@@ -1,10 +1,34 @@
 use std::path::{Path, PathBuf};
 
-use crate::sys;
-use crate::tools::Ctx;
+use filetools_core::{Ctx, sys};
+
+/// Decode bytes as UTF-8 when possible, otherwise ask chardetng for the most
+/// likely legacy encoding. Returns the text and the encoding name to show.
+pub fn decode(bytes: &[u8]) -> (String, String) {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return (text.to_owned(), "UTF-8".to_owned());
+    }
+    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
+    detector.feed(bytes, true);
+    let encoding = detector.guess(None, chardetng::Utf8Detection::Allow);
+    let (text, _, _) = encoding.decode(bytes);
+    (text.into_owned(), encoding.name().to_owned())
+}
+
+pub fn read_text(path: &Path) -> Result<(String, String), String> {
+    let bytes = std::fs::read(path)
+        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
+    if bytes.iter().take(4096).any(|byte| *byte == 0) {
+        return Err(format!(
+            "{} does not look like a text file",
+            sys::file_name(path)
+        ));
+    }
+    Ok(decode(&bytes))
+}
 
 pub fn to_utf8(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    let (text, encoding) = sys::read_text(file)?;
+    let (text, encoding) = read_text(file)?;
     let target = ctx.output_suffixed(file, "utf8", "txt");
     sys::write_text(&target, &text)?;
     let note = if encoding == "UTF-8" {
@@ -25,7 +49,7 @@ pub fn to_utf8(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
 }
 
 pub fn clean(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    let (text, _) = sys::read_text(file)?;
+    let (text, _) = read_text(file)?;
     let normalised = text.replace("\r\n", "\n").replace('\r', "\n");
 
     let mut lines: Vec<&str> = Vec::new();
@@ -62,8 +86,8 @@ pub fn find_replace(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
     if ctx.opts.find.is_empty() {
         return Err("Enter something to find.".to_owned());
     }
-    let regex = build_regex(ctx)?;
-    let (text, _) = sys::read_text(file)?;
+    let regex = ctx.opts.regex()?;
+    let (text, _) = read_text(file)?;
     let name = sys::file_name(file);
 
     let matches: Vec<_> = regex.find_iter(&text).collect();
@@ -116,16 +140,4 @@ pub fn find_replace(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
         sys::file_name(&target)
     ));
     Ok(vec![target])
-}
-
-pub fn build_regex(ctx: &Ctx) -> Result<regex::Regex, String> {
-    let pattern = if ctx.opts.use_regex {
-        ctx.opts.find.clone()
-    } else {
-        regex::escape(&ctx.opts.find)
-    };
-    regex::RegexBuilder::new(&pattern)
-        .case_insensitive(!ctx.opts.case_sensitive)
-        .build()
-        .map_err(|error| format!("That pattern is not valid: {error}"))
 }

@@ -5,38 +5,11 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
 use crate::catalog::Tool;
-use crate::options::Options;
-use crate::sys::{Toolchain, file_name};
-use crate::tools::{self, Ctx};
+use filetools_core::options::Options;
+use filetools_core::sys::{Toolchain, file_name};
+use filetools_core::{CANCELLED, Ctx, Event, Level};
+use filetools_documents::{convert, pdf};
 use std::path::Path;
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Level {
-    /// Dim background information.
-    Note,
-    Info,
-    Warn,
-    Error,
-}
-
-pub enum Event {
-    FileStart {
-        index: usize,
-        total: usize,
-        name: String,
-    },
-    Progress {
-        fraction: f32,
-        label: String,
-    },
-    Log(Level, String),
-    Written(PathBuf),
-    Finished {
-        ok: usize,
-        failed: usize,
-        cancelled: bool,
-    },
-}
 
 pub struct JobState {
     pub rx: Receiver<Event>,
@@ -146,14 +119,14 @@ fn run_job(
             name: format!("{total} files"),
         });
         let mut scope = Ctx::new(opts, out_dir, toolchain, cancel, &mut *emit);
-        match tools::run_group(tool, files, &mut scope) {
+        match run_group(tool, files, &mut scope) {
             Ok(outputs) => {
                 ok = total.max(1);
                 for output in outputs {
                     emit(Event::Written(output));
                 }
             }
-            Err(error) if error == tools::CANCELLED => cancelled = true,
+            Err(error) if error == CANCELLED => cancelled = true,
             Err(error) => {
                 failed = 1;
                 emit(Event::Log(Level::Error, error));
@@ -171,14 +144,14 @@ fn run_job(
                 name: file_name(file),
             });
             let mut scope = Ctx::new(opts, out_dir_for(file), toolchain, cancel, &mut *emit);
-            match tools::run_one(tool, file, &mut scope) {
+            match run_one(tool, file, &mut scope) {
                 Ok(outputs) => {
                     ok += 1;
                     for output in outputs {
                         emit(Event::Written(output));
                     }
                 }
-                Err(error) if error == tools::CANCELLED => {
+                Err(error) if error == CANCELLED => {
                     cancelled = true;
                     break;
                 }
@@ -198,4 +171,38 @@ fn run_job(
         failed,
         cancelled,
     });
+}
+
+pub fn run_one(tool: Tool, file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
+    match tool {
+        Tool::PdfToMarkdown | Tool::DocToMarkdown => convert::to_markdown(file, ctx),
+        Tool::PdfToDocx => convert::pdf_to_docx(file, ctx),
+        Tool::PdfToText => pdf::to_text(file, ctx),
+        Tool::PdfToSvg => pdf::to_svg(file, ctx),
+        Tool::PdfToImages => pdf::to_images(file, ctx),
+        Tool::OcrPdf => pdf::ocr(file, ctx),
+        Tool::SplitPdf => pdf::split(file, ctx),
+        Tool::RotatePdf => pdf::rotate(file, ctx),
+        Tool::ImageOcr => filetools_images::ocr(file, ctx),
+        Tool::ConvertImages => filetools_images::convert(file, ctx),
+        Tool::ResizeImages => filetools_images::resize(file, ctx),
+        Tool::EncodeText => filetools_text::to_utf8(file, ctx),
+        Tool::CleanText => filetools_text::clean(file, ctx),
+        Tool::FindReplace => filetools_text::find_replace(file, ctx),
+        _ => Err(format!("{} cannot run on a single file.", tool.meta().name)),
+    }
+}
+
+pub fn run_group(tool: Tool, files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
+    if files.is_empty() {
+        return Err("Add files first.".to_owned());
+    }
+    match tool {
+        Tool::MergePdf => pdf::merge(files, ctx),
+        Tool::ImagesToPdf => convert::images_to_pdf(files, ctx),
+        Tool::Checksums => filetools_files::checksums(files, ctx),
+        Tool::FindDuplicates => filetools_files::duplicates(files, ctx),
+        Tool::RenameFiles => filetools_files::rename(files, ctx),
+        _ => Err(format!("{} runs one file at a time.", tool.meta().name)),
+    }
 }

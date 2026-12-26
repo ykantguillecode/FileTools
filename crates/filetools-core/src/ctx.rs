@@ -1,19 +1,39 @@
-pub mod convert;
-pub mod files;
-pub mod images;
-pub mod pdf;
-pub mod text;
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::catalog::Tool;
-use crate::jobs::{Event, Level};
 use crate::options::Options;
 use crate::sys::{self, Toolchain};
 
 pub const CANCELLED: &str = "Cancelled.";
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Level {
+    /// Dim background information.
+    Note,
+    Info,
+    Warn,
+    Error,
+}
+
+pub enum Event {
+    FileStart {
+        index: usize,
+        total: usize,
+        name: String,
+    },
+    Progress {
+        fraction: f32,
+        label: String,
+    },
+    Log(Level, String),
+    Written(PathBuf),
+    Finished {
+        ok: usize,
+        failed: usize,
+        cancelled: bool,
+    },
+}
 
 pub struct Ctx<'a> {
     pub opts: &'a Options,
@@ -110,50 +130,4 @@ impl<'a> Ctx<'a> {
         };
         sys::unique_path(self.out_dir.join(name), self.opts.overwrite)
     }
-}
-
-pub fn run_one(tool: Tool, file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    match tool {
-        Tool::PdfToMarkdown | Tool::DocToMarkdown => convert::to_markdown(file, ctx),
-        Tool::PdfToDocx => convert::pdf_to_docx(file, ctx),
-        Tool::PdfToText => pdf::to_text(file, ctx),
-        Tool::PdfToSvg => pdf::to_svg(file, ctx),
-        Tool::PdfToImages => pdf::to_images(file, ctx),
-        Tool::OcrPdf => pdf::ocr(file, ctx),
-        Tool::SplitPdf => pdf::split(file, ctx),
-        Tool::RotatePdf => pdf::rotate(file, ctx),
-        Tool::ImageOcr => images::ocr(file, ctx),
-        Tool::ConvertImages => images::convert(file, ctx),
-        Tool::ResizeImages => images::resize(file, ctx),
-        Tool::EncodeText => text::to_utf8(file, ctx),
-        Tool::CleanText => text::clean(file, ctx),
-        Tool::FindReplace => text::find_replace(file, ctx),
-        _ => Err(format!("{} cannot run on a single file.", tool.meta().name)),
-    }
-}
-
-pub fn run_group(tool: Tool, files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    if files.is_empty() {
-        return Err("Add files first.".to_owned());
-    }
-    match tool {
-        Tool::MergePdf => pdf::merge(files, ctx),
-        Tool::ImagesToPdf => convert::images_to_pdf(files, ctx),
-        Tool::Checksums => files_sha256(files, ctx),
-        Tool::FindDuplicates => find_duplicates(files, ctx),
-        Tool::RenameFiles => rename(files, ctx),
-        _ => Err(format!("{} runs one file at a time.", tool.meta().name)),
-    }
-}
-
-fn files_sha256(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    files::checksums(files, ctx)
-}
-
-fn find_duplicates(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    files::duplicates(files, ctx)
-}
-
-fn rename(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    files::rename(files, ctx)
 }

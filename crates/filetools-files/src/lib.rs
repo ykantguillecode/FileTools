@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-use crate::sys;
-use crate::tools::Ctx;
+use filetools_core::{Ctx, sys};
 
 pub fn checksums(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let target = ctx.out_named("SHA256SUMS.txt");
@@ -14,7 +14,7 @@ pub fn checksums(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, Strin
             index as f32 / files.len().max(1) as f32,
             format!("Hashing {}", sys::file_name(file)),
         );
-        let hash = sys::hash_file(file)?;
+        let hash = hash_file(file)?;
         manifest.push_str(&format!("{hash}  {}\n", sys::file_name(file)));
     }
 
@@ -55,7 +55,7 @@ pub fn duplicates(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, Stri
                 hashed as f32 / files.len().max(1) as f32,
                 format!("Comparing {}", sys::file_name(&file)),
             );
-            let hash = sys::blake_hash(&file)?;
+            let hash = blake_hash(&file)?;
             by_hash
                 .entry(hash.to_hex().to_string())
                 .or_default()
@@ -122,7 +122,7 @@ pub fn rename(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
     if ctx.opts.find.is_empty() {
         return Err("Enter the text to replace in the file names.".to_owned());
     }
-    let regex = crate::tools::text::build_regex(ctx)?;
+    let regex = ctx.opts.regex()?;
 
     let mut plan: Vec<(PathBuf, PathBuf)> = Vec::new();
     for file in files {
@@ -139,7 +139,7 @@ pub fn rename(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
         } else {
             stem.replace(&ctx.opts.find, &ctx.opts.replace)
         };
-        let new_stem = sanitise(&new_stem);
+        let new_stem = sys::sanitise(&new_stem);
         if new_stem.is_empty() || new_stem == stem {
             continue;
         }
@@ -160,10 +160,7 @@ pub fn rename(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
 
     for (index, (old, new)) in plan.iter().enumerate() {
         ctx.checkpoint()?;
-        ctx.progress(
-            index as f32 / plan.len() as f32,
-            format!("{}", sys::file_name(old)),
-        );
+        ctx.progress(index as f32 / plan.len() as f32, sys::file_name(old));
         if !claimed.insert(new.clone()) || (new.exists() && !files.contains(new)) {
             ctx.warn(format!(
                 "{} → {} skipped: the name is already taken.",
@@ -193,19 +190,37 @@ pub fn rename(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
     Ok(outputs)
 }
 
-fn sanitise(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|character| match character {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '-',
-            other => other,
-        })
-        .collect();
-    cleaned.trim().trim_matches('.').to_owned()
+pub fn hash_file(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("could not read {}: {error}", sys::file_name(path)))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("could not read {}: {error}", sys::file_name(path)))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(format!("{:x}", hasher.finalize()))
 }
 
-#[allow(dead_code)]
-fn extension(path: &Path) -> Option<String> {
-    path.extension()
-        .map(|extension| extension.to_string_lossy().into_owned())
+pub fn blake_hash(path: &Path) -> Result<blake3::Hash, String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("could not read {}: {error}", sys::file_name(path)))?;
+    let mut hasher = blake3::Hasher::new();
+    let mut buffer = vec![0u8; 64 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format!("could not read {}: {error}", sys::file_name(path)))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+    Ok(hasher.finalize())
 }

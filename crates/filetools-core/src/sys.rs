@@ -77,53 +77,6 @@ impl Toolchain {
         }
     }
 
-    /// Human-readable names of the backends a tool needs but cannot find.
-    pub fn missing(&self, tool: crate::catalog::Tool) -> Vec<&'static str> {
-        use crate::catalog::Tool;
-        let mut missing = Vec::new();
-        let mut need = |present: bool, name: &'static str| {
-            if !present {
-                missing.push(name);
-            }
-        };
-
-        match tool {
-            Tool::PdfToMarkdown | Tool::DocToMarkdown => {
-                need(
-                    self.markitdown.is_some() || self.python.is_some(),
-                    "MarkItDown",
-                );
-            }
-            Tool::PdfToText => need(self.pdftotext.is_some(), "pdftotext (poppler)"),
-            Tool::PdfToSvg => need(self.pdftocairo.is_some(), "pdftocairo (poppler)"),
-            Tool::PdfToImages => {
-                need(self.pdftoppm.is_some(), "pdftoppm (poppler)");
-                need(self.pdfinfo.is_some(), "pdfinfo (poppler)");
-            }
-            Tool::PdfToDocx => {
-                need(self.uv.is_some() || self.python.is_some(), "uv or Python");
-            }
-            Tool::OcrPdf => {
-                need(self.tesseract.is_some(), "Tesseract");
-                need(self.pdftoppm.is_some(), "pdftoppm (poppler)");
-                need(self.pdfinfo.is_some(), "pdfinfo (poppler)");
-                need(self.pdfunite.is_some(), "pdfunite (poppler)");
-            }
-            Tool::ImageOcr => need(self.tesseract.is_some(), "Tesseract"),
-            Tool::MergePdf => need(self.pdfunite.is_some(), "pdfunite (poppler)"),
-            Tool::SplitPdf => {
-                need(self.pdfseparate.is_some(), "pdfseparate (poppler)");
-                need(self.pdfunite.is_some(), "pdfunite (poppler)");
-                need(self.pdfinfo.is_some(), "pdfinfo (poppler)");
-            }
-            Tool::ImagesToPdf => {
-                need(self.uv.is_some() || self.python.is_some(), "uv or Python");
-            }
-            _ => {}
-        }
-        missing
-    }
-
     pub fn has_markitdown(&self) -> bool {
         self.markitdown.is_some() || self.python.is_some()
     }
@@ -217,7 +170,7 @@ pub fn run_capture_with_cancel(
         if cancel.load(Ordering::Relaxed) {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(crate::tools::CANCELLED.to_owned());
+            return Err(crate::ctx::CANCELLED.to_owned());
         }
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -336,31 +289,6 @@ pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|error| format!("could not write {}: {error}", path.display()))
 }
 
-/// Decode bytes as UTF-8 when possible, otherwise ask chardetng for the most
-/// likely legacy encoding. Returns the text and the encoding name to show.
-pub fn decode(bytes: &[u8]) -> (String, String) {
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return (text.to_owned(), "UTF-8".to_owned());
-    }
-    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
-    detector.feed(bytes, true);
-    let encoding = detector.guess(None, chardetng::Utf8Detection::Allow);
-    let (text, _, _) = encoding.decode(bytes);
-    (text.into_owned(), encoding.name().to_owned())
-}
-
-pub fn read_text(path: &Path) -> Result<(String, String), String> {
-    let bytes = std::fs::read(path)
-        .map_err(|error| format!("could not read {}: {error}", path.display()))?;
-    if bytes.iter().take(4096).any(|byte| *byte == 0) {
-        return Err(format!(
-            "{} does not look like a text file",
-            file_name(path)
-        ));
-    }
-    Ok(decode(&bytes))
-}
-
 pub fn reveal(path: &Path) {
     let target = if path.is_dir() {
         path.to_path_buf()
@@ -372,37 +300,14 @@ pub fn reveal(path: &Path) {
     let _ = opener::open(target);
 }
 
-pub fn hash_file(path: &Path) -> Result<String, String> {
-    use sha2::{Digest, Sha256};
-    let mut file = std::fs::File::open(path)
-        .map_err(|error| format!("could not read {}: {error}", file_name(path)))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0u8; 64 * 1024];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|error| format!("could not read {}: {error}", file_name(path)))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(format!("{:x}", hasher.finalize()))
-}
-
-pub fn blake_hash(path: &Path) -> Result<blake3::Hash, String> {
-    let mut file = std::fs::File::open(path)
-        .map_err(|error| format!("could not read {}: {error}", file_name(path)))?;
-    let mut hasher = blake3::Hasher::new();
-    let mut buffer = vec![0u8; 64 * 1024];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|error| format!("could not read {}: {error}", file_name(path)))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hasher.finalize())
+/// Replace characters that are not allowed in a file name.
+pub fn sanitise(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|character| match character {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '-',
+            other => other,
+        })
+        .collect();
+    cleaned.trim().trim_matches('.').to_owned()
 }

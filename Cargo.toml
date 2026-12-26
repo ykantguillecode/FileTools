@@ -1,11 +1,18 @@
-[package]
-name = "filetools"
+[workspace]
+members = ["crates/*"]
+resolver = "3"
+
+[workspace.package]
 version = "1.0.0-alpha.1"
 edition = "2024"
-description = "Local tools for text files, notes, images and PDFs"
 license = "MIT"
 
-[dependencies]
+[workspace.dependencies]
+filetools-core = { path = "crates/filetools-core" }
+filetools-documents = { path = "crates/filetools-documents" }
+filetools-images = { path = "crates/filetools-images" }
+filetools-text = { path = "crates/filetools-text" }
+filetools-files = { path = "crates/filetools-files" }
 eframe = { version = "0.36", default-features = false, features = [
     "accesskit",
     "default_fonts",
@@ -14,7 +21,6 @@ eframe = { version = "0.36", default-features = false, features = [
     "x11",
 ] }
 egui = "0.36"
-egui_extras = { version = "0.36", features = ["image"] }
 image = { version = "0.25", default-features = false, features = [
     "bmp",
     "gif",

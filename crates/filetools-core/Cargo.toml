@@ -1,0 +1,12 @@
+[package]
+name = "filetools-core"
+description = "Shared options, processes and job context for FileTools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+regex.workspace = true
+serde.workspace = true
+dirs.workspace = true
+opener.workspace = true

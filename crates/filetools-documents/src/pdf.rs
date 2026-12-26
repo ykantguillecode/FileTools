@@ -1,8 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::sys;
-use crate::tools::Ctx;
+use filetools_core::{Ctx, sys};
 
 pub fn page_count(file: &Path, ctx: &Ctx) -> Result<u32, String> {
     let pdfinfo = ctx.program(ctx.toolchain.pdfinfo.as_deref(), "pdfinfo (poppler)")?;
@@ -215,7 +214,10 @@ pub fn to_images(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let pdftoppm = ctx.program(ctx.toolchain.pdftoppm.as_deref(), "pdftoppm (poppler)")?;
     let count = page_count(file, ctx)?;
     let selection = page_selection(&ctx.opts.page_range, count)?;
-    let jpeg = matches!(ctx.opts.image_format, crate::options::OutFormat::Jpeg);
+    let jpeg = matches!(
+        ctx.opts.image_format,
+        filetools_core::options::OutFormat::Jpeg
+    );
     let extension = if jpeg { "jpg" } else { "png" };
     let temporary =
         tempfile::tempdir().map_err(|error| format!("could not create a temp folder: {error}"))?;

@@ -1,3 +1,4 @@
+use filetools_core::sys::Toolchain;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
@@ -298,5 +299,59 @@ impl Tool {
 
     pub fn category(self) -> Category {
         self.meta().category
+    }
+}
+
+impl Tool {
+    /// Human-readable names of the backends a tool needs but cannot find.
+    pub fn missing(self, toolchain: &Toolchain) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        let mut need = |present: bool, name: &'static str| {
+            if !present {
+                missing.push(name);
+            }
+        };
+
+        match self {
+            Self::PdfToMarkdown | Self::DocToMarkdown => {
+                need(
+                    toolchain.markitdown.is_some() || toolchain.python.is_some(),
+                    "MarkItDown",
+                );
+            }
+            Self::PdfToText => need(toolchain.pdftotext.is_some(), "pdftotext (poppler)"),
+            Self::PdfToSvg => need(toolchain.pdftocairo.is_some(), "pdftocairo (poppler)"),
+            Self::PdfToImages => {
+                need(toolchain.pdftoppm.is_some(), "pdftoppm (poppler)");
+                need(toolchain.pdfinfo.is_some(), "pdfinfo (poppler)");
+            }
+            Self::PdfToDocx => {
+                need(
+                    toolchain.uv.is_some() || toolchain.python.is_some(),
+                    "uv or Python",
+                );
+            }
+            Self::OcrPdf => {
+                need(toolchain.tesseract.is_some(), "Tesseract");
+                need(toolchain.pdftoppm.is_some(), "pdftoppm (poppler)");
+                need(toolchain.pdfinfo.is_some(), "pdfinfo (poppler)");
+                need(toolchain.pdfunite.is_some(), "pdfunite (poppler)");
+            }
+            Self::ImageOcr => need(toolchain.tesseract.is_some(), "Tesseract"),
+            Self::MergePdf => need(toolchain.pdfunite.is_some(), "pdfunite (poppler)"),
+            Self::SplitPdf => {
+                need(toolchain.pdfseparate.is_some(), "pdfseparate (poppler)");
+                need(toolchain.pdfunite.is_some(), "pdfunite (poppler)");
+                need(toolchain.pdfinfo.is_some(), "pdfinfo (poppler)");
+            }
+            Self::ImagesToPdf => {
+                need(
+                    toolchain.uv.is_some() || toolchain.python.is_some(),
+                    "uv or Python",
+                );
+            }
+            _ => {}
+        }
+        missing
     }
 }

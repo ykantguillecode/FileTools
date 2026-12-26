@@ -68,11 +68,8 @@ impl FileToolsApp {
 
         if let Some(job) = &self.job {
             ui.add_space(12.0);
-            ui.add(
-                egui::ProgressBar::new(job.overall())
-                    .desired_width(ui.available_width().min(620.0))
-                    .text(job.summary()),
-            );
+            let width = ui.available_width().min(620.0);
+            widgets::progress(ui, job.overall(), width, Some(job.summary()));
         }
 
         ui.add_space(10.0);

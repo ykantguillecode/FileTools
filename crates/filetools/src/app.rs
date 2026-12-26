@@ -9,7 +9,9 @@ use crate::catalog::Tool;
 use crate::chrome;
 use crate::jobs::{self, JobState};
 use crate::notes::Notes;
+use crate::system_theme;
 use crate::theme;
+use crate::widgets;
 use filetools_core::options::{Options, OutFormat};
 use filetools_core::sys::Toolchain;
 use filetools_core::{Event, Level};
@@ -138,6 +140,7 @@ impl FileToolsApp {
         };
 
         theme::install(&cc.egui_ctx);
+        system_theme::follow(&cc.egui_ctx);
         app.apply_theme(&cc.egui_ctx);
 
         let missing = Tool::ALL
@@ -531,8 +534,14 @@ impl eframe::App for FileToolsApp {
         }
 
         egui::CentralPanel::default().show(ui, |ui| match self.section {
-            Section::Tool(tool) => self.tool_view(ui, tool),
-            Section::Notes => self.notes_editor(ui),
+            Section::Tool(tool) => {
+                widgets::fade_in(ui, tool.meta().name);
+                self.tool_view(ui, tool)
+            }
+            Section::Notes => {
+                widgets::fade_in(ui, "notes");
+                self.notes_editor(ui)
+            }
         });
 
         self.modals(&ctx);

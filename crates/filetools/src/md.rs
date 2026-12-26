@@ -2,7 +2,7 @@ use egui::text::LayoutJob;
 use egui::{FontId, Stroke, TextFormat, Ui};
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use crate::widgets;
+use crate::{theme, widgets};
 
 /// A small Markdown viewer for the notes preview: headings, lists, quotes,
 /// code, links and rules, rendered with the app's own typography.
@@ -166,12 +166,16 @@ impl Block {
             3 => 17.0,
             4 => 15.5,
             _ if self.heading > 0 => 14.5,
-            _ => 14.0,
+            _ => 14.5,
         };
         let font = if self.inline_code || self.code.is_some() {
             FontId::monospace((size - 1.0).max(12.0))
         } else {
-            FontId::proportional(size)
+            let mut font = FontId::proportional(size);
+            if self.heading > 0 {
+                font.family = theme::semibold();
+            }
+            font
         };
         let mut color = if self.heading > 0 || self.bold {
             visuals.strong_text_color()

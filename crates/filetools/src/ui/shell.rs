@@ -2,6 +2,7 @@ use egui::{Align, Color32, FontId, Id, Layout, RichText};
 
 use crate::catalog::{Category, Tool};
 use crate::chrome;
+use crate::theme;
 use crate::widgets;
 use filetools_core::sys;
 
@@ -10,21 +11,36 @@ use crate::app::*;
 impl FileToolsApp {
     pub(crate) fn paint_drop_overlay(&self, ctx: &egui::Context) {
         let hovering = ctx.input(|input| !input.raw.hovered_files.is_empty());
-        if !hovering {
+        let t = ctx.animate_bool_responsive(Id::new("drop_overlay"), hovering);
+        if t == 0.0 {
             return;
         }
-        let painter = ctx.layer_painter(egui::LayerId::new(
+        let mut painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
             Id::new("drop_overlay"),
         ));
+        painter.multiply_opacity(t);
         let rect = ctx.content_rect();
-        painter.rect_filled(rect, 0.0, Color32::from_black_alpha(150));
+        painter.rect_filled(rect, 0.0, Color32::from_black_alpha(190));
+        let frame = rect.shrink(16.0);
+        painter.extend(egui::Shape::dashed_line(
+            &[
+                frame.left_top(),
+                frame.right_top(),
+                frame.right_bottom(),
+                frame.left_bottom(),
+                frame.left_top(),
+            ],
+            egui::Stroke::new(2.0, theme::RED),
+            10.0,
+            7.0,
+        ));
         painter.text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
             "Drop to add files",
-            FontId::proportional(20.0),
-            Color32::from_rgb(0xf2, 0xf3, 0xf5),
+            FontId::new(22.0, theme::semibold()),
+            Color32::WHITE,
         );
     }
 
@@ -172,11 +188,7 @@ impl FileToolsApp {
                                 .color(ui.visuals().weak_text_color()),
                         );
                         ui.add_space(6.0);
-                        ui.add(
-                            egui::ProgressBar::new(job.overall())
-                                .desired_width(170.0)
-                                .show_percentage(),
-                        );
+                        widgets::progress(ui, job.overall(), 170.0, None);
                         if ui.small_button("Cancel").clicked() {
                             job.cancel();
                         }

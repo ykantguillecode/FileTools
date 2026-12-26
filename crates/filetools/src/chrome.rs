@@ -3,8 +3,8 @@
 
 use egui::viewport::ResizeDirection;
 use egui::{
-    Color32, CornerRadius, PointerButton, Rect, Response, RichText, Sense, Stroke, StrokeKind, Ui,
-    ViewportCommand, vec2,
+    Color32, ColorImage, CornerRadius, PointerButton, Rect, Response, RichText, Sense, Stroke,
+    StrokeKind, TextureHandle, TextureOptions, Ui, ViewportCommand, vec2,
 };
 
 use crate::theme;
@@ -36,27 +36,34 @@ pub fn drag(ui: &mut Ui) {
 
 /// The app mark and name, at the left of the title bar.
 pub fn brand(ui: &mut Ui) {
-    let (rect, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(5), theme::ACCENT);
-
-    let page = Rect::from_center_size(rect.center(), vec2(9.0, 11.0));
-    painter.rect_stroke(
-        page,
-        CornerRadius::same(1),
-        Stroke::new(1.3, Color32::WHITE),
-        StrokeKind::Inside,
-    );
-    for offset in [-2.5, 0.0, 2.5] {
-        painter.hline(
-            page.left() + 2.0..=page.right() - 2.0,
-            page.center().y + offset,
-            Stroke::new(1.0, Color32::WHITE),
-        );
-    }
+    let id = egui::Id::new("brand-mark");
+    let texture: TextureHandle = match ui.data(|data| data.get_temp(id)) {
+        Some(texture) => texture,
+        None => {
+            let icon = eframe::icon_data::from_png_bytes(include_bytes!(
+                "../../../assets/icons/filetools-128.png"
+            ))
+            .expect("the bundled icon is a PNG");
+            let image = ColorImage::from_rgba_unmultiplied(
+                [icon.width as usize, icon.height as usize],
+                &icon.rgba,
+            );
+            // Mipmaps keep the edges clean when 128 px is drawn at 22.
+            let options =
+                TextureOptions::LINEAR.with_mipmap_mode(Some(egui::TextureFilter::Linear));
+            let texture = ui.ctx().load_texture("brand-mark", image, options);
+            ui.data_mut(|data| data.insert_temp(id, texture.clone()));
+            texture
+        }
+    };
+    ui.add(egui::Image::new((texture.id(), vec2(22.0, 22.0))));
 
     ui.add_space(2.0);
-    ui.label(RichText::new("FileTools").size(13.5).strong());
+    ui.label(
+        RichText::new("FileTools")
+            .size(14.0)
+            .family(theme::semibold()),
+    );
 }
 
 /// Minimize, maximize (or restore) and close, right-aligned. Must be called
@@ -97,12 +104,17 @@ fn caption_button(ui: &mut Ui, button: Caption) -> Response {
     let hit = Rect::from_min_max(rect.min + vec2(0.0, EDGE), rect.max - vec2(edge_right, 0.0));
     let response = ui.interact(hit, ui.id().with(("caption", button as u8)), Sense::click());
 
+    let t = ui
+        .ctx()
+        .animate_bool_responsive(response.id.with("hover"), response.hovered());
     let visuals = ui.visuals();
-    let (fill, ink) = match (button, response.hovered()) {
-        (Caption::Close, true) => (visuals.error_fg_color, visuals.window_fill),
-        (_, true) => (visuals.widgets.hovered.weak_bg_fill, visuals.text_color()),
-        (_, false) => (Color32::TRANSPARENT, visuals.weak_text_color()),
+    let (fill, ink) = if button == Caption::Close {
+        (theme::RED, Color32::WHITE)
+    } else {
+        (visuals.widgets.hovered.weak_bg_fill, visuals.text_color())
     };
+    let fill = fill.gamma_multiply(t);
+    let ink = visuals.weak_text_color().lerp_to_gamma(ink, t);
     let painter = ui.painter();
     let paint = Rect::from_center_size(rect.center(), vec2(30.0, 26.0));
     painter.rect_filled(paint, CornerRadius::same(4), fill);
@@ -110,7 +122,7 @@ fn caption_button(ui: &mut Ui, button: Caption) -> Response {
         painter.rect_stroke(
             paint,
             CornerRadius::same(4),
-            Stroke::new(1.0, visuals.selection.bg_fill),
+            Stroke::new(1.0, visuals.selection.stroke.color),
             StrokeKind::Inside,
         );
     }

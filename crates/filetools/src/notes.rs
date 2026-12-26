@@ -140,7 +140,7 @@ impl Notes {
         if !self.dirty {
             return;
         }
-        match std::fs::write(&path, &self.buffer) {
+        match sys::write_atomic(&path, self.buffer.as_bytes()) {
             Ok(()) => {
                 self.dirty = false;
                 self.status = "Saved".to_owned();
@@ -255,6 +255,26 @@ mod tests {
             notes.selected.as_deref().unwrap().file_name().unwrap(),
             "Untitled 2.md"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_replaces_the_file_in_one_step() {
+        use std::os::unix::fs::MetadataExt;
+
+        let (directory, mut notes) = notes();
+        notes.create();
+        let path = notes.selected.clone().unwrap();
+        let before = std::fs::metadata(&path).unwrap().ino();
+
+        notes.buffer = "new".to_owned();
+        notes.mark_edited();
+        notes.save();
+
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "new");
+        // A new inode: renamed into place, never truncated.
+        assert_ne!(std::fs::metadata(&path).unwrap().ino(), before);
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 
     #[test]

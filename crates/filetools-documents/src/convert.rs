@@ -2,15 +2,13 @@ use std::path::{Path, PathBuf};
 
 use filetools_core::{CANCELLED, Ctx, sys};
 
-use crate::pdf::publish;
-
 pub fn to_markdown(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let target = ctx.output(file, "md");
     let text = run_markitdown(file, ctx)?;
     if text.trim().is_empty() {
         return Err("MarkItDown found no text. If this is a scan, run OCR PDF first.".to_owned());
     }
-    sys::write_text(&target, &text)?;
+    let target = ctx.write_text(&target, &text)?;
     ctx.info(format!(
         "{} → {}",
         sys::file_name(file),
@@ -29,7 +27,7 @@ fn run_markitdown(file: &Path, ctx: &mut Ctx) -> Result<String, String> {
         command.args(["-m", "markitdown"]).arg(file);
         command
     } else {
-        return Err("MarkItDown was not found. Install it with `uv tool install 'markitdown[all]'`, then press Check again.".to_owned());
+        return Err("MarkItDown was not found. Install it with `sudo apt install pipx && pipx install \"markitdown[all]\"`, then press Check again.".to_owned());
     };
     command.current_dir(
         file.parent()
@@ -69,7 +67,7 @@ pub fn pdf_to_docx(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
                 .to_owned(),
         );
     }
-    publish(&part, &target)?;
+    let target = ctx.publish(&part, &target)?;
     ctx.info(format!(
         "{} → {}",
         sys::file_name(file),
@@ -125,7 +123,7 @@ pub fn images_to_pdf(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, S
     if !part.exists() {
         return Err("The PDF was not created. Check that every image can be opened.".to_owned());
     }
-    publish(&part, &target)?;
+    let target = ctx.publish(&part, &target)?;
     ctx.progress(1.0, "PDF built");
     ctx.info(format!(
         "{} images → {}",
@@ -180,10 +178,10 @@ fn script_path(name: &str, source: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(&directory)
         .map_err(|error| format!("could not create {}: {error}", directory.display()))?;
     let path = directory.join(name);
+    // Atomic: parallel jobs must never run a half-written script.
     let current = std::fs::read_to_string(&path).unwrap_or_default();
     if current != source {
-        std::fs::write(&path, source)
-            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        sys::write_atomic(&path, source.as_bytes())?;
     }
     Ok(path)
 }

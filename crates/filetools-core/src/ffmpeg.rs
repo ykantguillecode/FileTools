@@ -66,15 +66,15 @@ fn parse(text: &str) -> Probe {
 }
 
 /// Run ffmpeg with `args` (inputs and codec options) and move the result to
-/// `target`, which the caller has claimed. Progress is reported within `span`.
-/// A failed or cancelled run leaves no file behind.
+/// `target`, which the caller has claimed; returns where it landed. Progress is
+/// reported within `span`. A failed or cancelled run leaves no file behind.
 pub fn run(
     ctx: &mut Ctx,
     args: Vec<OsString>,
     duration: Option<f64>,
     target: &Path,
     span: (f32, f32),
-) -> Result<(), String> {
+) -> Result<std::path::PathBuf, String> {
     let ffmpeg = program(ctx)?;
     let temp = ctx.temp_dir()?;
     let mut name = OsString::from("out.");
@@ -97,9 +97,7 @@ pub fn run(
         }
     })?;
 
-    sys::ensure_parent(target)?;
-    std::fs::rename(&partial, target)
-        .map_err(|error| format!("could not write {}: {error}", target.display()))
+    ctx.publish(&partial, target)
 }
 
 #[cfg(test)]

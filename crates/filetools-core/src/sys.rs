@@ -362,10 +362,52 @@ pub fn ensure_parent(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub fn write_text(path: &Path, text: &str) -> Result<(), String> {
-    ensure_parent(path)?;
-    std::fs::write(path, text)
-        .map_err(|error| format!("could not write {}: {error}", path.display()))
+/// Move a finished `part` to `target` and return where it landed. Unless
+/// `overwrite` is set, a file that appeared at `target` in the meantime is kept
+/// and the next free numbered name is used.
+pub fn publish(part: &Path, target: &Path, overwrite: bool) -> Result<PathBuf, String> {
+    ensure_parent(target)?;
+    let failed =
+        |path: &Path, error: std::io::Error| format!("could not write {}: {error}", path.display());
+    let mut path = target.to_path_buf();
+    if overwrite {
+        if let Ok(old) = std::fs::metadata(&path) {
+            let _ = std::fs::set_permissions(part, old.permissions());
+        }
+    } else {
+        // `create_new` reserves the name atomically; the rename then fills it.
+        let mut index = 1;
+        while let Err(error) = std::fs::File::create_new(&path) {
+            if error.kind() != std::io::ErrorKind::AlreadyExists {
+                return Err(failed(&path, error));
+            }
+            index += 1;
+            path = numbered(target, index);
+        }
+    }
+    std::fs::rename(part, &path).map_err(|error| {
+        if !overwrite {
+            let _ = std::fs::remove_file(&path);
+        }
+        failed(&path, error)
+    })?;
+    Ok(path)
+}
+
+/// Replace `path` in one step: a failed write leaves the old content intact.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    // Write through a symlink rather than replacing it.
+    let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let failed = |error: std::io::Error| format!("could not write {}: {error}", path.display());
+    ensure_parent(&path)?;
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty());
+    let temp = tempfile::Builder::new()
+        .prefix(".filetools-")
+        .tempdir_in(parent.unwrap_or(Path::new(".")))
+        .map_err(failed)?;
+    let part = temp.path().join("part");
+    std::fs::write(&part, bytes).map_err(failed)?;
+    publish(&part, &path, true).map(drop)
 }
 
 pub fn reveal(path: &Path) {

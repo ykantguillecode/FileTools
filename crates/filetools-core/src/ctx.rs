@@ -123,6 +123,20 @@ impl<'a> Ctx<'a> {
             })
     }
 
+    /// Put a finished file in place; see [`sys::publish`].
+    pub fn publish(&self, part: &Path, target: &Path) -> Result<PathBuf, String> {
+        sys::publish(part, target, self.opts.overwrite)
+    }
+
+    /// Write a text output through a scratch file; returns where it landed.
+    pub fn write_text(&self, target: &Path, text: &str) -> Result<PathBuf, String> {
+        let temp = self.temp_dir()?;
+        let part = temp.path().join("text");
+        std::fs::write(&part, text)
+            .map_err(|error| format!("could not write {}: {error}", target.display()))?;
+        self.publish(&part, target)
+    }
+
     pub fn info(&mut self, message: impl Into<String>) {
         (self.emit)(Event::Log(Level::Info, message.into()));
     }
@@ -213,7 +227,8 @@ impl<'a> Ctx<'a> {
         let mut candidate = path.clone();
         let mut index = 1u64;
         loop {
-            let free = self.opts.overwrite || !candidate.exists();
+            // Only the requested name may be overwritten, never a numbered one.
+            let free = (self.opts.overwrite && index == 1) || !candidate.exists();
             if free && claimed.insert(path_key(&candidate)) {
                 return candidate;
             }
@@ -246,6 +261,37 @@ mod tests {
 
         let target = ctx.output(&input, "png");
         assert_eq!(target.file_name().unwrap(), "photo (2).png");
+    }
+
+    #[test]
+    fn overwrite_spares_numbered_names_and_late_files() {
+        let directory = tempfile::tempdir().unwrap();
+        let out = directory.path().to_path_buf();
+        let toolchain = Toolchain::default();
+        let cancel = AtomicBool::new(false);
+        let mut emit = |_: Event| {};
+        let input = out.join("photo.png");
+        std::fs::write(&input, b"input").unwrap();
+        std::fs::write(out.join("photo (2).png"), b"keep").unwrap();
+
+        let opts = Options {
+            overwrite: true,
+            ..Options::default()
+        };
+        let claimed = claim_inputs(std::slice::from_ref(&input));
+        let ctx = Ctx::new(&opts, out.clone(), &toolchain, &cancel, &claimed, &mut emit);
+        assert_eq!(ctx.output(&input, "png"), out.join("photo (3).png"));
+
+        let opts = Options::default();
+        let claimed = claim_inputs(&[]);
+        let ctx = Ctx::new(&opts, out.clone(), &toolchain, &cancel, &claimed, &mut emit);
+        let target = ctx.output(Path::new("late.txt"), "txt");
+        // Someone else creates the file while the job is still working.
+        std::fs::write(&target, b"theirs").unwrap();
+        let written = ctx.write_text(&target, "ours").unwrap();
+        assert_eq!(written, out.join("late (2).txt"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"theirs");
+        assert_eq!(std::fs::read(&written).unwrap(), b"ours");
     }
 
     #[test]

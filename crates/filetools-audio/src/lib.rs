@@ -21,7 +21,13 @@ pub fn convert(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     };
 
     let mut args: Vec<OsString> = vec!["-i".into(), ffmpeg::file_arg(file)];
-    args.extend(["-map", "0:a:0", "-vn", "-map_metadata", "0", "-c:a"].map(Into::into));
+    // Ogg containers keep their tags on the audio stream, not the file.
+    let extension_in = file.extension().unwrap_or_default().to_ascii_lowercase();
+    let tags = match extension_in.to_str() {
+        Some("ogg" | "oga" | "opus") => "0:s:a:0",
+        _ => "0",
+    };
+    args.extend(["-map", "0:a:0", "-vn", "-map_metadata", tags, "-c:a"].map(Into::into));
     args.extend(codec.iter().map(Into::into));
     let rate = match format {
         AudioFormat::Flac | AudioFormat::Wav => None,
@@ -34,7 +40,7 @@ pub fn convert(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     args.extend(rate.into_iter().flatten().map(Into::into));
 
     let target = ctx.output(file, extension);
-    ffmpeg::run(ctx, args, probe.duration, &target, (0.0, 1.0))?;
+    let target = ffmpeg::run(ctx, args, probe.duration, &target, (0.0, 1.0))?;
     ctx.info(format!(
         "{} → {}",
         sys::file_name(file),
@@ -61,6 +67,43 @@ mod tests {
     use filetools_core::sys::Toolchain;
 
     use super::*;
+
+    #[test]
+    fn keeps_tags_from_ogg_streams() {
+        let Some(program) = sys::find_program(&["ffmpeg"]) else {
+            eprintln!("skipped: ffmpeg is not installed");
+            return;
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let toolchain = Toolchain {
+            ffmpeg: Some(program.clone()),
+            ..Toolchain::default()
+        };
+        for name in ["a.opus", "b.ogg"] {
+            let input = directory.path().join(name);
+            let status = sys::command(&program)
+                .args(["-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1"])
+                .args(["-metadata", "title=Kept"])
+                .arg(&input)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let opts = Options::default();
+            let cancel = AtomicBool::new(false);
+            let claimed = claim_inputs(std::slice::from_ref(&input));
+            let mut emit = |_| {};
+            let out = directory.path().to_path_buf();
+            let mut ctx = Ctx::new(&opts, out, &toolchain, &cancel, &claimed, &mut emit);
+            let output = convert(&input, &mut ctx).unwrap().remove(0);
+            let probe = sys::command(&program)
+                .args(["-hide_banner", "-i"])
+                .arg(&output)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&probe.stderr);
+            assert!(text.contains("Kept"), "{name}: {text}");
+        }
+    }
 
     #[test]
     fn converts_to_every_format() {

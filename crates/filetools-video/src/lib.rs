@@ -20,7 +20,7 @@ pub fn convert(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let target = ctx.output(file, extension);
     let input: [OsString; 2] = ["-i".into(), ffmpeg::file_arg(file)];
 
-    if format == VideoFormat::Gif {
+    let target = if format == VideoFormat::Gif {
         // Two passes: the one-pass `split` filter buffers the whole clip in RAM.
         const SCALE: &str = "fps=12,scale=min(640\\,iw):-2:flags=lanczos";
         let temp = ctx.temp_dir()?;
@@ -34,7 +34,7 @@ pub fn convert(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
         let mut args = input.to_vec();
         args.extend(["-i".into(), ffmpeg::file_arg(&palette), "-lavfi".into()]);
         args.push(format!("[0:V:0]{SCALE}[x];[x][1:v]paletteuse").into());
-        ffmpeg::run(ctx, args, probe.duration, &target, (0.3, 1.0))?;
+        ffmpeg::run(ctx, args, probe.duration, &target, (0.3, 1.0))?
     } else {
         let copy = ctx.opts.video_copy && format != VideoFormat::Webm;
         let mut args = input.to_vec();
@@ -54,8 +54,8 @@ pub fn convert(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
             } else {
                 error
             }
-        })?;
-    }
+        })?
+    };
 
     ctx.info(format!(
         "{} → {}",

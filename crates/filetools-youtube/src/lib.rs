@@ -180,12 +180,14 @@ fn command(url: &str, temp: &Path, ctx: &Ctx) -> Result<Command, String> {
         });
         command.arg("--embed-metadata");
     } else {
-        let limit = match ctx.opts.yt_height {
-            0 => String::new(),
-            height => format!("[height<={height}]"),
+        // `res` is the shorter side, so vertical videos keep their quality. It
+        // prefers the largest size within the limit.
+        let res = match ctx.opts.yt_height {
+            0 => "res".to_owned(),
+            height => format!("res:{height}"),
         };
-        command.arg("-f").arg(format!("bv*{limit}+ba/b{limit}"));
-        command.args(["-S", "res,vcodec:h264,acodec:aac"]);
+        command.args(["-f", "bv*+ba/b", "-S"]);
+        command.arg(format!("{res},vcodec:h264,acodec:aac"));
         command.args(["--merge-output-format", "mp4"]);
     }
     command.arg("--").arg(url);
@@ -201,9 +203,7 @@ fn keep(path: &Path, inside: &Path, ctx: &mut Ctx) -> Result<(), String> {
         Some(name) if real.starts_with(inside) => name.to_owned(),
         _ => return Err(format!("unexpected download path: {}", path.display())),
     };
-    let target = ctx.out_named(&name);
-    std::fs::rename(&real, &target)
-        .map_err(|error| format!("could not write {}: {error}", target.display()))?;
+    let target = ctx.publish(&real, &ctx.out_named(&name))?;
     ctx.info(format!("Saved {}", sys::file_name(&target)));
     ctx.written(target);
     Ok(())
@@ -280,6 +280,40 @@ mod tests {
         ] {
             assert!(parse_link(link).is_err(), "{link}");
         }
+    }
+
+    #[test]
+    fn limits_resolution_by_the_shorter_side() {
+        use std::sync::atomic::AtomicBool;
+
+        use filetools_core::ctx::claim_inputs;
+        use filetools_core::options::Options;
+        use filetools_core::sys::Toolchain;
+
+        let opts = Options {
+            yt_height: 720,
+            ..Options::default()
+        };
+        let toolchain = Toolchain {
+            ffmpeg: Some("ffmpeg".into()),
+            yt_dlp: Some("yt-dlp".into()),
+            ..Toolchain::default()
+        };
+        let cancel = AtomicBool::new(false);
+        let claimed = claim_inputs(&[]);
+        let mut emit = |_| {};
+        let ctx = Ctx::new(
+            &opts,
+            "out".into(),
+            &toolchain,
+            &cancel,
+            &claimed,
+            &mut emit,
+        );
+        let command = command("url", Path::new("temp"), &ctx).unwrap();
+        let args: Vec<_> = command.get_args().filter_map(|a| a.to_str()).collect();
+        assert!(args.contains(&"res:720,vcodec:h264,acodec:aac"), "{args:?}");
+        assert!(!args.iter().any(|a| a.contains("height")), "{args:?}");
     }
 
     #[test]

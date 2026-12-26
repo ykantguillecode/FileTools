@@ -34,7 +34,7 @@ pub fn read_text(path: &Path) -> Result<(String, String), String> {
 pub fn to_utf8(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let (text, encoding) = read_text(file)?;
     let target = ctx.output_suffixed(file, "utf8", "txt");
-    sys::write_text(&target, &text)?;
+    let target = ctx.write_text(&target, &text)?;
     let note = if encoding == "UTF-8" {
         format!(
             "{} was already UTF-8 → {}",
@@ -77,7 +77,7 @@ pub fn clean(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let mut cleaned = lines.join("\n");
     cleaned.push('\n');
     let target = ctx.output_suffixed(file, "clean", "txt");
-    sys::write_text(&target, &cleaned)?;
+    let target = ctx.write_text(&target, &cleaned)?;
     ctx.info(format!(
         "{} → {}",
         sys::file_name(file),
@@ -136,7 +136,7 @@ pub fn find_replace(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> 
         .map(|extension| extension.to_string_lossy().into_owned())
         .unwrap_or_else(|| "txt".to_owned());
     let target = ctx.output_suffixed(file, "replaced", &extension);
-    sys::write_text(&target, &replaced)?;
+    let target = ctx.write_text(&target, &replaced)?;
     ctx.info(format!(
         "{name}: {} replacement{} → {}",
         matches.len(),

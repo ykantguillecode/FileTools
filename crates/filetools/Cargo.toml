@@ -1,6 +1,6 @@
 [package]
 name = "filetools"
-description = "Local tools for text files, notes, images and PDFs"
+description = "Local tools for documents, text, images, audio and video"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

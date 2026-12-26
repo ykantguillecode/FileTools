@@ -378,7 +378,11 @@ impl FileToolsApp {
                 }
             }
         }
-        if disconnected && self.job.is_some() {
+        // A finished job disconnects too, often within the same drain.
+        let finished = events
+            .iter()
+            .any(|event| matches!(event, Event::Finished { .. }));
+        if disconnected && !finished {
             self.push_log(Level::Error, "The job stopped before it finished.");
             events.push(Event::Finished {
                 ok: 0,

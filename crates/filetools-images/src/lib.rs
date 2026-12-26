@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use filetools_core::options::OutFormat;
 use filetools_core::{Ctx, ffmpeg, sys};
+use image::metadata::Orientation;
 use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Rgba, RgbaImage};
 
 pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
@@ -14,7 +15,9 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     };
 
     let mut command = sys::command(&tesseract);
+    // Files already run in parallel; stop each tesseract from doing so too.
     command
+        .env("OMP_THREAD_LIMIT", "1")
         .arg(file)
         .arg("stdout")
         .arg("-l")
@@ -28,7 +31,7 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     }
 
     let target = ctx.output(file, "txt");
-    sys::write_text(&target, text.trim_end())?;
+    let target = ctx.write_text(&target, text.trim_end())?;
     ctx.info(format!(
         "{} → {} ({language})",
         sys::file_name(file),
@@ -38,7 +41,7 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
 }
 
 pub fn convert(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
-    let image = load(file, ctx)?;
+    let (image, _) = load(file, ctx)?;
     let image = limit_size(image, ctx.opts.max_dimension);
     let format = match ctx.opts.image_format {
         OutFormat::Keep => format_from_path(file),
@@ -51,18 +54,24 @@ pub fn resize(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     if ctx.opts.resize_limit < 32 {
         return Err("Choose a maximum side of at least 32 pixels.".to_owned());
     }
-    let image = load(file, ctx)?;
-    let image = limit_size(image, ctx.opts.resize_limit);
-    write(file, image, format_from_path(file), ctx)
+    let (image, rotated) = load(file, ctx)?;
+    let limit = ctx.opts.resize_limit;
+    let format = format_from_path(file);
+    if rotated || image.width().max(image.height()) > limit {
+        return write(file, limit_size(image, limit), format, ctx);
+    }
+    // Nothing to change: copy the bytes, so nothing is re-encoded or lost.
+    let target = ctx.output(file, extension_for(format));
+    let temp = ctx.temp_dir()?;
+    let part = temp.path().join("copy");
+    std::fs::copy(file, &part)
+        .map_err(|error| format!("could not copy {}: {error}", sys::file_name(file)))?;
+    let target = ctx.publish(&part, &target)?;
+    Ok(written(file, target, ctx))
 }
 
-fn write(
-    file: &Path,
-    image: DynamicImage,
-    format: OutFormat,
-    ctx: &mut Ctx,
-) -> Result<Vec<PathBuf>, String> {
-    let extension = match format {
+fn extension_for(format: OutFormat) -> &'static str {
+    match format {
         OutFormat::Keep | OutFormat::Png => "png",
         OutFormat::Jpeg => "jpg",
         OutFormat::Webp => "webp",
@@ -71,15 +80,27 @@ fn write(
         OutFormat::Tiff => "tiff",
         OutFormat::Ico => "ico",
         OutFormat::Avif => "avif",
-    };
-    let target = ctx.output(file, extension);
-    save(image, format, &target, ctx)?;
+    }
+}
+
+fn written(file: &Path, target: PathBuf, ctx: &mut Ctx) -> Vec<PathBuf> {
     ctx.info(format!(
         "{} → {}",
         sys::file_name(file),
         sys::file_name(&target)
     ));
-    Ok(vec![target])
+    vec![target]
+}
+
+fn write(
+    file: &Path,
+    image: DynamicImage,
+    format: OutFormat,
+    ctx: &mut Ctx,
+) -> Result<Vec<PathBuf>, String> {
+    let target = ctx.output(file, extension_for(format));
+    let target = save(image, format, &target, ctx)?;
+    Ok(written(file, target, ctx))
 }
 
 fn extension_of(path: &Path) -> String {
@@ -101,8 +122,9 @@ fn format_from_path(path: &Path) -> OutFormat {
     }
 }
 
-/// Decode an image the right way up. AVIF goes through ffmpeg.
-fn load(file: &Path, ctx: &mut Ctx) -> Result<DynamicImage, String> {
+/// Decode an image the right way up, and say whether that took a rotation.
+/// AVIF goes through ffmpeg.
+fn load(file: &Path, ctx: &mut Ctx) -> Result<(DynamicImage, bool), String> {
     if extension_of(file) != "avif" {
         return decode(file);
     }
@@ -116,12 +138,12 @@ fn load(file: &Path, ctx: &mut Ctx) -> Result<DynamicImage, String> {
         "-update".into(),
         "1".into(),
     ];
-    ffmpeg::run(ctx, args, None, &png, (0.0, 1.0))?;
+    let png = ffmpeg::run(ctx, args, None, &png, (0.0, 1.0))?;
     decode(&png)
 }
 
-fn decode(file: &Path) -> Result<DynamicImage, String> {
-    let read = || -> image::ImageResult<DynamicImage> {
+fn decode(file: &Path) -> Result<(DynamicImage, bool), String> {
+    let read = || -> image::ImageResult<(DynamicImage, bool)> {
         let mut decoder = ImageReader::open(file)?
             .with_guessed_format()?
             .into_decoder()?;
@@ -129,7 +151,7 @@ fn decode(file: &Path) -> Result<DynamicImage, String> {
         let orientation = decoder.orientation()?;
         let mut image = DynamicImage::from_decoder(decoder)?;
         image.apply_orientation(orientation);
-        Ok(image)
+        Ok((image, orientation != Orientation::NoTransforms))
     };
     read().map_err(|error| format!("could not read the image: {error}"))
 }
@@ -174,21 +196,22 @@ fn save(
     format: OutFormat,
     target: &Path,
     ctx: &mut Ctx,
-) -> Result<(), String> {
-    sys::ensure_parent(target)?;
+) -> Result<PathBuf, String> {
+    let temp = ctx.temp_dir()?;
+    let part = temp.path().join("out");
     let failed = |error: String| format!("could not write {}: {error}", target.display());
     let quality = ctx.opts.quality.clamp(40, 100);
     let (image, format) = match format {
         OutFormat::Jpeg => {
-            let file = std::fs::File::create(target).map_err(|error| failed(error.to_string()))?;
+            let file = std::fs::File::create(&part).map_err(|error| failed(error.to_string()))?;
             let mut writer = std::io::BufWriter::new(file);
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut writer, quality)
                 .encode_image(&on_white(image))
                 .map_err(|error| failed(error.to_string()))?;
-            return writer.flush().map_err(|error| failed(error.to_string()));
+            writer.flush().map_err(|error| failed(error.to_string()))?;
+            return ctx.publish(&part, target);
         }
         OutFormat::Avif => {
-            let temp = ctx.temp_dir()?;
             let png = temp.path().join("in.png");
             // libaom would drop the alpha channel, so flatten first.
             on_white(image)
@@ -224,8 +247,9 @@ fn save(
         }
     };
     image
-        .save_with_format(target, format)
-        .map_err(|error| failed(error.to_string()))
+        .save_with_format(&part, format)
+        .map_err(|error| failed(error.to_string()))?;
+    ctx.publish(&part, target)
 }
 
 #[cfg(test)]
@@ -266,7 +290,7 @@ mod tests {
         use OutFormat::{Avif, Bmp, Gif, Ico, Jpeg, Keep, Png, Tiff, Webp};
         for format in [Png, Jpeg, Webp, Gif, Bmp, Tiff, Ico] {
             let output = run(&input, format, &toolchain);
-            let image = decode(&output).unwrap();
+            let image = decode(&output).unwrap().0;
             let width = if format == Ico { 256 } else { 600 };
             assert_eq!(image.width(), width, "{format:?}");
             if format == Jpeg {
@@ -279,7 +303,7 @@ mod tests {
         if toolchain.ffmpeg.is_some() {
             let avif = run(&input, Avif, &toolchain);
             let back = run(&avif, Png, &toolchain);
-            assert_eq!(decode(&back).unwrap().width(), 600);
+            assert_eq!(decode(&back).unwrap().0.width(), 600);
         } else {
             eprintln!("AVIF skipped: ffmpeg is not installed");
         }
@@ -295,7 +319,48 @@ mod tests {
         let exif = b"\xff\xe1\x00\x22Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
         let tagged = [&jpeg[..2], exif, &jpeg[2..]].concat();
         std::fs::write(&path, tagged).unwrap();
-        let image = decode(&path).unwrap();
+        let (image, rotated) = decode(&path).unwrap();
+        assert!(rotated);
         assert_eq!((image.width(), image.height()), (20, 40));
+    }
+
+    #[test]
+    fn resize_copies_images_already_within_the_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let input = directory.path().join("small.jpg");
+        DynamicImage::new_rgb8(40, 20).save(&input).unwrap();
+        let opts = Options::default();
+        let toolchain = Toolchain::default();
+        let cancel = AtomicBool::new(false);
+        let claimed = claim_inputs(std::slice::from_ref(&input));
+        let mut emit = |_| {};
+        let out = directory.path().join("out");
+        let mut ctx = Ctx::new(&opts, out, &toolchain, &cancel, &claimed, &mut emit);
+        let output = resize(&input, &mut ctx).unwrap().remove(0);
+        assert_eq!(
+            std::fs::read(output).unwrap(),
+            std::fs::read(&input).unwrap()
+        );
+    }
+
+    #[test]
+    fn failed_encode_keeps_the_existing_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("kept.webp");
+        std::fs::write(&target, b"old").unwrap();
+        let opts = Options {
+            overwrite: true,
+            ..Options::default()
+        };
+        let toolchain = Toolchain::default();
+        let cancel = AtomicBool::new(false);
+        let claimed = claim_inputs(&[]);
+        let mut emit = |_| {};
+        let out = directory.path().to_path_buf();
+        let mut ctx = Ctx::new(&opts, out, &toolchain, &cancel, &claimed, &mut emit);
+        // WebP cannot be wider than 16383 pixels.
+        let huge = DynamicImage::new_rgb8(20000, 1);
+        assert!(save(huge, OutFormat::Webp, &target, &mut ctx).is_err());
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
     }
 }

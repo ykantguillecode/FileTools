@@ -8,13 +8,6 @@ use filetools_core::{Ctx, parallel, sys};
 /// `pdfunite` holds every input open, so merge at most this many per call.
 const UNITE_BATCH: usize = 200;
 
-/// Move a finished file from the scratch folder to its real name, so a failed
-/// or cancelled run never leaves (or overwrites with) a partial output.
-pub(crate) fn publish(part: &Path, target: &Path) -> Result<(), String> {
-    std::fs::rename(part, target)
-        .map_err(|error| format!("could not write {}: {error}", target.display()))
-}
-
 pub fn page_count(file: &Path, ctx: &Ctx) -> Result<u32, String> {
     let pdfinfo = ctx.program(ctx.toolchain.pdfinfo.as_deref(), "pdfinfo (poppler)")?;
     let mut command = sys::command(&pdfinfo);
@@ -153,7 +146,7 @@ pub fn to_text(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
             "pdftotext wrote nothing. The PDF may have no text layer — try OCR PDF.".to_owned(),
         );
     }
-    publish(&part, &target)?;
+    let target = ctx.publish(&part, &target)?;
     ctx.progress(1.0, "Text extracted");
     ctx.info(format!(
         "{} → {}",
@@ -224,8 +217,7 @@ pub fn to_svg(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
             continue;
         }
         let target = page_target(ctx, file, page, selection.len(), "svg");
-        publish(part, &target)?;
-        outputs.push(target);
+        outputs.push(ctx.publish(part, &target)?);
     }
 
     ctx.progress(1.0, "SVGs written");
@@ -266,8 +258,7 @@ pub fn to_images(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let mut outputs = Vec::new();
     for (&page, image) in selection.iter().zip(&rendered) {
         let target = page_target(ctx, file, page, selection.len(), extension);
-        publish(image, &target)?;
-        outputs.push(target);
+        outputs.push(ctx.publish(image, &target)?);
     }
 
     ctx.progress(1.0, "Pages rendered");
@@ -320,7 +311,7 @@ fn unite(
     sources: &[PathBuf],
     scratch: &Path,
     target: &Path,
-) -> Result<(), String> {
+) -> Result<PathBuf, String> {
     let join = |inputs: &[PathBuf], output: &Path| {
         let mut command = sys::command(pdfunite);
         command.args(inputs).arg(output);
@@ -344,7 +335,7 @@ fn unite(
     }
     let part = scratch.join("united.pdf");
     join(&queue, &part)?;
-    publish(&part, target)
+    ctx.publish(&part, target)
 }
 
 pub fn merge(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
@@ -354,7 +345,7 @@ pub fn merge(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let pdfunite = ctx.program(ctx.toolchain.pdfunite.as_deref(), "pdfunite (poppler)")?;
     let target = ctx.output_suffixed(&files[0], "merged", "pdf");
     let temporary = ctx.temp_dir()?;
-    unite(ctx, &pdfunite, files, temporary.path(), &target)?;
+    let target = unite(ctx, &pdfunite, files, temporary.path(), &target)?;
 
     ctx.progress(1.0, "Merged");
     ctx.info(format!(
@@ -404,12 +395,12 @@ pub fn split(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
             .map(|page| temporary.path().join(format!("page-{page}.pdf")))
             .collect();
 
-        if sources.len() == 1 {
-            publish(&sources[0], &name)?;
+        let name = if sources.len() == 1 {
+            ctx.publish(&sources[0], &name)?
         } else {
             let pdfunite = ctx.program(ctx.toolchain.pdfunite.as_deref(), "pdfunite (poppler)")?;
-            unite(ctx, &pdfunite, &sources, temporary.path(), &name)?;
-        }
+            unite(ctx, &pdfunite, &sources, temporary.path(), &name)?
+        };
         outputs.push(name);
     }
 
@@ -450,7 +441,7 @@ pub fn rotate(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     document
         .save(&part)
         .map_err(|error| format!("could not save {}: {error}", target.display()))?;
-    publish(&part, &target)?;
+    let target = ctx.publish(&part, &target)?;
 
     ctx.progress(1.0, "Rotated");
     ctx.info(format!(
@@ -525,18 +516,17 @@ pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
 
     if ctx.opts.ocr_text && !text.trim().is_empty() {
         let text_target = ctx.output_suffixed(file, "ocr", "txt");
-        sys::write_text(&text_target, text.trim_end())?;
-        outputs.push(text_target);
+        outputs.push(ctx.write_text(&text_target, text.trim_end())?);
     }
 
     if ctx.opts.ocr_pdf && !page_pdfs.is_empty() {
         let pdf_target = ctx.output_suffixed(file, "ocr", "pdf");
-        if page_pdfs.len() == 1 {
-            publish(&page_pdfs[0], &pdf_target)?;
+        let pdf_target = if page_pdfs.len() == 1 {
+            ctx.publish(&page_pdfs[0], &pdf_target)?
         } else {
             let pdfunite = ctx.program(ctx.toolchain.pdfunite.as_deref(), "pdfunite (poppler)")?;
-            unite(ctx, &pdfunite, &page_pdfs, temporary.path(), &pdf_target)?;
-        }
+            unite(ctx, &pdfunite, &page_pdfs, temporary.path(), &pdf_target)?
+        };
         outputs.push(pdf_target);
     }
 

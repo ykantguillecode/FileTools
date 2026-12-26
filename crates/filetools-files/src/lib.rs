@@ -57,7 +57,7 @@ pub fn checksums(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, Strin
     }
 
     let target = ctx.out_named("SHA256SUMS.txt");
-    sys::write_text(&target, &manifest)?;
+    let target = ctx.write_text(&target, &manifest)?;
     ctx.progress(1.0, "Manifest written");
     ctx.info(format!(
         "{hashed} hash{} → {}",
@@ -169,7 +169,7 @@ pub fn duplicates(files: &[PathBuf], ctx: &mut Ctx) -> Result<Vec<PathBuf>, Stri
     }
 
     let target = ctx.out_named("duplicates.txt");
-    sys::write_text(&target, &report)?;
+    let target = ctx.write_text(&target, &report)?;
     ctx.progress(1.0, "Comparison finished");
 
     if groups.is_empty() {

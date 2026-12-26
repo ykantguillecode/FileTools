@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#131315" stroke="#2E2E33" stroke-width="2"/>
+  <!-- fan of sheets: documents and media pivoting on one point -->
+  <g transform="translate(5 4)">
+  <rect x="78" y="48" width="112" height="154" rx="16" fill="#96151B" transform="rotate(-20 134 202)"/>
+  <rect x="78" y="48" width="112" height="154" rx="16" fill="#D4272E" transform="rotate(-9 134 202)"/>
+  <g transform="rotate(4 134 202)">
+    <path d="M94 48H150L190 88V186a16 16 0 0 1-16 16H94a16 16 0 0 1-16-16V64a16 16 0 0 1 16-16Z" fill="#F6F6F7"/>
+    <path d="M150 48L190 88H162a12 12 0 0 1-12-12Z" fill="#FF7A7A"/>
+    <path d="M112 108L162 140L112 172Z" fill="#D4272E" stroke="#D4272E" stroke-width="14" stroke-linejoin="round"/>
+  </g>
+  </g>
+</svg>

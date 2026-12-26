@@ -17,8 +17,14 @@ rm -rf "$root"
 install -Dm755 target/release/filetools "$root/usr/bin/filetools"
 install -Dm644 packaging/filetools.desktop \
     "$root/usr/share/applications/filetools.desktop"
-install -Dm644 assets/icons/filetools.png \
-    "$root/usr/share/icons/hicolor/256x256/apps/filetools.png"
+install -Dm644 assets/icons/filetools.svg \
+    "$root/usr/share/icons/hicolor/scalable/apps/filetools.svg"
+for size in 48 128 256 512; do
+    suffix="-$size"
+    [ "$size" = 256 ] && suffix=""
+    install -Dm644 "assets/icons/filetools$suffix.png" \
+        "$root/usr/share/icons/hicolor/${size}x$size/apps/filetools.png"
+done
 install -Dm644 packaging/copyright "$root/usr/share/doc/filetools/copyright"
 install -Dm644 assets/fonts/OFL-1.1.txt \
     "$root/usr/share/doc/filetools/Inter-OFL-1.1.txt"
@@ -48,16 +54,18 @@ Version: $deb_version
 Architecture: $arch
 Maintainer: ykantguillecode <guillermo.fernandez.283@gmail.com>
 Installed-Size: $installed_size
-Depends: $shlibs, poppler-utils, tesseract-ocr, tesseract-ocr-eng
-Recommends: python3
+Depends: $shlibs, libegl1, libxkbcommon-x11-0, ffmpeg, poppler-utils, tesseract-ocr, tesseract-ocr-eng
+Recommends: python3, yt-dlp
 Section: utils
 Priority: optional
-Description: Local tools for text files, notes, images and PDFs
+Description: Local tools for documents, text, images, audio and video
  FileTools converts PDFs to Markdown, DOCX, text, SVG or images, runs OCR,
- converts and resizes images, cleans and re-encodes text, renames batches,
- writes checksums and finds duplicate files.
+ converts and resizes images, converts audio and video, cleans and re-encodes
+ text, renames batches, writes checksums, finds duplicate files and downloads
+ audio or video from YouTube links.
  .
- Everything runs on this computer. The optional MarkItDown and pdf2docx
+ Files are processed on this computer. Only the YouTube download uses the
+ network; it needs yt-dlp (or uv). The optional MarkItDown and pdf2docx
  converters need uv or the matching Python packages installed separately.
 EOF
 

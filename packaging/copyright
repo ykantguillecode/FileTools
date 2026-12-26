@@ -16,7 +16,7 @@ License: GPL-3.0-or-later
  .
  On Debian systems the full licence is in /usr/share/common-licenses/GPL-3.
 
-Files: assets/fonts/Inter-Regular.otf
+Files: assets/fonts/InterDisplay-Regular.otf assets/fonts/InterDisplay-SemiBold.otf
 Copyright: 2016-2023 The Inter Project Authors <rasmus@notion.se>
 License: OFL-1.1
  The full licence is installed as

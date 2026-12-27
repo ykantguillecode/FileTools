@@ -4,7 +4,7 @@
   <img src="assets/icons/filetools.svg" alt="Logo de FileTools" width="128">
 </p>
 
-FileTools es una aplicación de escritorio para Linux, escrita en Rust con egui, que reúne herramientas locales para documentos PDF, imágenes, audio, vídeo, texto y ficheros. Los trabajos se ejecutan en segundo plano y pueden cancelarse. La descarga de vídeos de YouTube es la única función que usa la red.
+FileTools es una aplicación de escritorio (pensada para Linux; hay paquetes para Windows y macOS sin probar a mano), escrita en Rust con egui, que reúne herramientas locales para documentos PDF, imágenes, audio, vídeo, texto y ficheros. Los trabajos se ejecutan en segundo plano y pueden cancelarse. La descarga de vídeos de YouTube es la única función que usa la red.
 
 ## Capturas
 
@@ -45,6 +45,8 @@ La aplicación sigue el tema del sistema.
 Las herramientas de la categoría Files y Text no necesitan ningún programa externo. Las que indican ffmpeg, poppler, Tesseract, MarkItDown, uv o yt-dlp muestran en la interfaz qué falta antes de ejecutarse.
 
 ## Instalación
+
+Los paquetes `.deb`, `.rpm`, `.AppImage`, el instalador de Windows y el `.dmg` de macOS están en [releases](https://github.com/ykantguillecode/FileTools/releases).
 
 El paquete `.deb` se genera con `packaging/build-deb.sh` (ver más abajo) y queda en `dist/` con el nombre `filetools_<versión>_<arquitectura>.deb`. Para instalarlo:
 

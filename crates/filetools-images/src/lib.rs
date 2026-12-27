@@ -218,7 +218,17 @@ fn save(
                 .save_with_format(&png, ImageFormat::Png)
                 .map_err(|error| failed(error.to_string()))?;
             let mut args = vec!["-i".into(), ffmpeg::file_arg(&png)];
-            args.extend(["-frames:v", "1", "-c:v", "libaom-av1"].map(Into::into));
+            args.extend(
+                [
+                    "-frames:v",
+                    "1",
+                    "-c:v",
+                    "libaom-av1",
+                    "-still-picture",
+                    "1",
+                ]
+                .map(Into::into),
+            );
             args.extend(["-cpu-used", "6", "-pix_fmt", "yuv420p", "-crf"].map(Into::into));
             args.push((63 - quality / 2).to_string().into());
             return ffmpeg::run(ctx, args, None, target, (0.0, 1.0));

@@ -28,8 +28,8 @@ La aplicación sigue el tema del sistema.
 | PDF | Split PDF | PDF | PDF, por páginas o por bloques | pdfseparate, pdfunite, pdfinfo |
 | PDF | Rotate PDF | PDF | PDF | Ninguno |
 | Images | Image to Text | PNG, JPEG, TIFF, BMP, WebP | Texto (.txt) | Tesseract |
-| Images | Convert Images | PNG, JPEG, WebP, TIFF, BMP, GIF, ICO, AVIF | PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, AVIF | Ninguno (AVIF necesita ffmpeg) |
-| Images | Resize Images | PNG, JPEG, WebP, TIFF, BMP, GIF, ICO, AVIF | Mismo formato, con lado máximo | Ninguno (AVIF necesita ffmpeg) |
+| Images | Convert Images | PNG, JPEG, WebP, TIFF, BMP, GIF, ICO, AVIF | PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, AVIF | Ninguno (AVIF necesita ffmpeg; para guardarlo, 5.1 o posterior) |
+| Images | Resize Images | PNG, JPEG, WebP, TIFF, BMP, GIF, ICO, AVIF | Mismo formato, con lado máximo | Ninguno (AVIF necesita ffmpeg; para guardarlo, 5.1 o posterior) |
 | Images | Images to PDF | PNG, JPEG, WebP, TIFF, BMP | PDF, una página A4 por imagen | uv o Python |
 | Documents | Document to Markdown | DOCX, PPTX, XLSX, XLS, HTML, EPUB, CSV, JSON, XML, TXT, MD, MSG, ZIP | Markdown (.md) | MarkItDown |
 | Text | Fix Text Encoding | TXT, MD, CSV, JSON, XML, HTML, SRT, LOG | UTF-8 (.txt) | Ninguno |

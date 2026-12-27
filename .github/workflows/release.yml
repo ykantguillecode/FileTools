@@ -10,6 +10,24 @@ permissions:
   contents: read
 
 jobs:
+  # En 24.04: las pruebas de AVIF necesitan ffmpeg 5.1 o posterior.
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias de sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            ffmpeg poppler-utils tesseract-ocr tesseract-ocr-eng
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Conversores de Python para las pruebas
+        uses: astral-sh/setup-uv@v6
+      - run: uv tool install 'markitdown[all]'
+      - run: cargo test --workspace --locked
+
   linux:
     # Ubuntu antiguo a propósito: fija la glibc mínima de los paquetes.
     runs-on: ubuntu-22.04
@@ -22,14 +40,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libgtk-3-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev rpm \
-            ffmpeg poppler-utils tesseract-ocr tesseract-ocr-eng
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev rpm
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Conversores de Python para las pruebas
-        uses: astral-sh/setup-uv@v6
-      - run: uv tool install 'markitdown[all]'
-      - run: cargo test --workspace --locked
       - name: deb, rpm y AppImage
         run: |
           curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
@@ -88,7 +101,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [linux, macos, windows]
+    needs: [test, linux, macos, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -107,6 +120,6 @@ jobs:
           - Linux x86_64: `.deb`, `.rpm`, `.AppImage`.
           - Windows 10/11: `-setup-x64.exe` (sin firmar). macOS: `.dmg` universal (sin notarizar).
 
-          En Windows y macOS la app se ha compilado pero no probado a mano. ffmpeg, poppler y Tesseract no van incluidos: instálalos y deja que estén en el PATH.
+          En Windows y macOS la app se ha compilado pero no probado a mano. ffmpeg, poppler y Tesseract no van incluidos: instálalos y deja que estén en el PATH. Guardar en AVIF necesita ffmpeg 5.1 o posterior.
           NOTAS
           gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --latest --title "FileTools ${GITHUB_REF_NAME#v}" --notes-file notas.md

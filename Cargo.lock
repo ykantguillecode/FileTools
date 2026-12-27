@@ -1405,6 +1405,7 @@ name = "filetools-text"
 version = "1.0.0-alpha.2"
 dependencies = [
  "chardetng",
+ "encoding_rs",
  "filetools-core",
  "regex",
  "tempfile",

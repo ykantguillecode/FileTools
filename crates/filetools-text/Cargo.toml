@@ -9,6 +9,8 @@ license.workspace = true
 filetools-core.workspace = true
 regex.workspace = true
 chardetng.workspace = true
+# Aporta la función `alloc` que usa `decode`; chardetng la desactiva.
+encoding_rs.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

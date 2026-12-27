@@ -4,13 +4,17 @@
   <img src="assets/icons/filetools.svg" alt="Logo de FileTools" width="128">
 </p>
 
+> **Convert and process PDFs, images, audio, video and text on your own computer, without uploading anything.**
+
+**[⬇ Download the latest release](https://github.com/ykantguillecode/FileTools/releases/latest)** · Alpha. Built for Linux; Windows and macOS builds are untested.
+
+<p align="center"><img src="docs/screenshot-light.png" alt="FileTools main window" width="800"></p>
+
 FileTools es una aplicación de escritorio (pensada para Linux; hay paquetes para Windows y macOS sin probar a mano), escrita en Rust con egui, que reúne herramientas locales para documentos PDF, imágenes, audio, vídeo, texto y ficheros. Los trabajos se ejecutan en segundo plano y pueden cancelarse. La descarga de vídeos de YouTube es la única función que usa la red.
 
-## Capturas
+## Tema oscuro
 
-| Tema claro | Tema oscuro |
-|---|---|
-| ![Tema claro](docs/screenshot-light.png) | ![Tema oscuro](docs/screenshot-dark.png) |
+![Tema oscuro](docs/screenshot-dark.png)
 
 La aplicación sigue el tema del sistema.
 

@@ -60,7 +60,7 @@ El paquete `.deb` se genera con `packaging/build-deb.sh` (ver más abajo) y qued
 sudo apt install ./dist/<fichero>.deb
 ```
 
-Sustituye `<fichero>` por el nombre que aparezca en `dist/`. Con la versión actual del workspace el nombre es `filetools_1.0.0~alpha.2_<arquitectura>.deb`.
+Sustituye `<fichero>` por el nombre que aparezca en `dist/`. Con la versión actual del workspace el nombre es `filetools_1.0.0~alpha.3_<arquitectura>.deb`.
 
 ## Abrir ficheros desde el gestor de ficheros
 

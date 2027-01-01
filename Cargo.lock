@@ -1327,7 +1327,7 @@ checksum = "b97b65636e5b9ef369943878ac74335ba1c55c1cb6adbf1e2c293c624248d693"
 
 [[package]]
 name = "filetools"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "arboard",
  "dirs",
@@ -1357,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "filetools-audio"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "filetools-core",
  "tempfile",
@@ -1365,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "filetools-core"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "dirs",
  "libc",
@@ -1377,7 +1377,7 @@ dependencies = [
 
 [[package]]
 name = "filetools-documents"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "dirs",
  "filetools-core",
@@ -1387,7 +1387,7 @@ dependencies = [
 
 [[package]]
 name = "filetools-download"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "filetools-core",
  "percent-encoding",
@@ -1397,7 +1397,7 @@ dependencies = [
 
 [[package]]
 name = "filetools-files"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "blake3",
  "filetools-core",
@@ -1407,7 +1407,7 @@ dependencies = [
 
 [[package]]
 name = "filetools-images"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "filetools-core",
  "image",
@@ -1416,7 +1416,7 @@ dependencies = [
 
 [[package]]
 name = "filetools-text"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "chardetng",
  "encoding_rs",
@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "filetools-video"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "filetools-core",
  "tempfile",
@@ -1435,7 +1435,7 @@ dependencies = [
 
 [[package]]
 name = "filetools-youtube"
-version = "1.0.0-alpha.2"
+version = "1.0.0-alpha.3"
 dependencies = [
  "filetools-core",
  "tempfile",

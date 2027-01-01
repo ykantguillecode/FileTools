@@ -124,6 +124,8 @@ jobs:
         run: |
           (cd dist && sha256sum -- * > ../SHA256SUMS) && mv SHA256SUMS dist/
           cat > notas.md <<'NOTAS'
+          Novedades: gestor de descargas con cola y reanudación, OCR de una zona de la pantalla y «Convert with FileTools» en el menú contextual (en macOS se activa desde File > Add to Finder menu). La captura de pantalla y los menús aún no se han probado a mano.
+
           - Linux x86_64: `.deb`, `.rpm`, `.AppImage`.
           - Windows 10/11: `-setup-x64.exe` (sin firmar). macOS: `.dmg` universal (sin notarizar).
 

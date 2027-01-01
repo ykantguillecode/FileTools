@@ -17,6 +17,12 @@ rm -rf "$root"
 install -Dm755 target/release/filetools "$root/usr/bin/filetools"
 install -Dm644 packaging/filetools.desktop \
     "$root/usr/share/applications/filetools.desktop"
+install -Dm644 packaging/filetools-dolphin.desktop \
+    "$root/usr/share/kio/servicemenus/filetools.desktop"
+install -Dm644 packaging/filetools.nemo_action \
+    "$root/usr/share/nemo/actions/filetools.nemo_action"
+install -Dm644 packaging/filetools-nautilus.py \
+    "$root/usr/share/nautilus-python/extensions/filetools.py"
 install -Dm644 assets/icons/filetools.svg \
     "$root/usr/share/icons/hicolor/scalable/apps/filetools.svg"
 for size in 48 128 256 512; do
@@ -54,8 +60,8 @@ Version: $deb_version
 Architecture: $arch
 Maintainer: ykantguillecode <guillermo.fernandez.283@gmail.com>
 Installed-Size: $installed_size
-Depends: $shlibs, libegl1, libxkbcommon-x11-0, ffmpeg, poppler-utils, tesseract-ocr, tesseract-ocr-eng
-Recommends: python3, yt-dlp
+Depends: $shlibs, libegl1, libxkbcommon-x11-0, curl, ffmpeg, poppler-utils, tesseract-ocr, tesseract-ocr-eng
+Recommends: python3, python3-nautilus, yt-dlp
 Section: utils
 Priority: optional
 Description: Local tools for documents, text, images, audio and video

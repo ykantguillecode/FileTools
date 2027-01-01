@@ -393,21 +393,24 @@ impl Tool {
     }
 }
 
+/// Tools a file can be opened with from outside the window. Their extensions
+/// are repeated in `packaging/`.
+const OPENERS: [Tool; 9] = [
+    Tool::ConvertImages,
+    Tool::ConvertVideo,
+    Tool::ConvertAudio,
+    Tool::PdfToMarkdown,
+    Tool::PdfToDocx,
+    Tool::PdfToText,
+    Tool::PdfToSvg,
+    Tool::PdfToImages,
+    Tool::DocToMarkdown,
+];
+
 /// The tool to open `path` with: `current` if it can take it, else the first
 /// that can.
 #[allow(dead_code)] // until files can be opened from outside the window
 pub fn tool_for(path: &Path, current: Tool) -> Option<Tool> {
-    const OPENERS: [Tool; 9] = [
-        Tool::ConvertImages,
-        Tool::ConvertVideo,
-        Tool::ConvertAudio,
-        Tool::PdfToMarkdown,
-        Tool::PdfToDocx,
-        Tool::PdfToText,
-        Tool::PdfToSvg,
-        Tool::PdfToImages,
-        Tool::DocToMarkdown,
-    ];
     let takes = |tool: &Tool| background::accepted(path, tool.meta().accepts);
     Some(current)
         .filter(|tool| OPENERS.contains(tool) && takes(tool))
@@ -506,5 +509,41 @@ mod tests {
         assert_eq!(pick("a.mp4", Tool::ConvertAudio), Some(Tool::ConvertAudio));
         assert_eq!(pick("a.gif", any), Some(Tool::ConvertImages));
         assert_eq!(pick("a.exe", any), None);
+    }
+
+    /// The context menus list extensions by hand; they must match [`OPENERS`].
+    #[test]
+    fn context_menus_list_what_tool_for_opens() {
+        use std::collections::BTreeSet;
+
+        let openable: BTreeSet<&str> = OPENERS
+            .iter()
+            .flat_map(|tool| tool.meta().accepts.iter().copied())
+            .collect();
+        let line = |text: &'static str, key: &str| {
+            text.lines()
+                .find_map(|line| line.strip_prefix(key))
+                .unwrap()
+        };
+
+        let nemo = include_str!("../../../packaging/filetools.nemo_action");
+        let nemo: BTreeSet<_> = line(nemo, "Extensions=").split_terminator(';').collect();
+        assert_eq!(nemo, openable);
+
+        let windows: BTreeSet<_> = include_str!("../../../packaging/filetools.iss")
+            .lines()
+            .filter_map(|line| line.strip_prefix("#emit Verb(\"")?.strip_suffix("\")"))
+            .collect();
+        assert_eq!(windows, openable);
+
+        let nautilus = include_str!("../../../packaging/filetools-nautilus.py");
+        let (_, set) = nautilus.split_once("EXTENSIONS = {").unwrap();
+        let (set, _) = set.split_once('}').unwrap();
+        let set: BTreeSet<_> = set.split('"').skip(1).step_by(2).collect();
+        assert_eq!(set, openable);
+
+        let desktop = include_str!("../../../packaging/filetools.desktop");
+        let dolphin = include_str!("../../../packaging/filetools-dolphin.desktop");
+        assert_eq!(line(desktop, "MimeType="), line(dolphin, "MimeType="));
     }
 }

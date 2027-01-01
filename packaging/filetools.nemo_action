@@ -1,0 +1,7 @@
+[Nemo Action]
+Name=Convert with FileTools
+Icon-Name=filetools
+Exec=filetools %F
+Quote=double
+Selection=NotNone
+Extensions=png;jpg;jpeg;webp;tif;tiff;bmp;gif;ico;avif;mp4;mkv;mov;webm;avi;m4v;mpg;mpeg;wmv;flv;ts;mp3;wav;flac;ogg;oga;opus;m4a;aac;wma;aiff;aif;pdf;docx;pptx;xlsx;xls;html;htm;epub;csv;json;xml;txt;md;msg;zip;

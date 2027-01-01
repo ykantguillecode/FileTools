@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Service
+X-KDE-ServiceTypes=KonqPopupMenu/Plugin
+X-KDE-Priority=TopLevel
+MimeType=image/png;image/jpeg;image/webp;image/tiff;image/bmp;image/gif;image/vnd.microsoft.icon;image/avif;video/mp4;video/x-matroska;video/quicktime;video/webm;video/vnd.avi;video/mpeg;video/x-ms-wmv;video/x-flv;video/mp2t;audio/mpeg;audio/vnd.wave;audio/flac;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/mp4;audio/aac;audio/x-ms-wma;audio/x-aiff;application/pdf;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-excel;text/html;application/epub+zip;text/csv;application/json;application/xml;text/plain;text/markdown;application/vnd.ms-outlook;application/zip;
+Actions=convert
+
+[Desktop Action convert]
+Name=Convert with FileTools
+Icon=filetools
+Exec=filetools %F

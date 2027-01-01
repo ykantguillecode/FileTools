@@ -21,6 +21,9 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$work/icon.iconset" -o "$app/Contents/Resources/filetools.icns"
 cp LICENSE assets/fonts/OFL-1.1.txt "$app/Contents/Resources/"
+# Acción rápida de Finder; va dentro de la app, antes de firmar.
+cp -R "packaging/Convert with FileTools.workflow" "$app/Contents/Resources/"
+plutil -lint "$app/Contents/Resources/Convert with FileTools.workflow/Contents/"{Info.plist,document.wflow}
 
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

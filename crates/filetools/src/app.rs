@@ -6,8 +6,9 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 use crate::background::{self, Done, Input};
-use crate::catalog::Tool;
+use crate::catalog::{self, Tool};
 use crate::chrome;
+use crate::downloads::Downloads;
 use crate::jobs::{self, JobState};
 use crate::notes::Notes;
 use crate::system_theme;
@@ -46,6 +47,39 @@ impl ThemeChoice {
 pub(crate) enum Section {
     Tool(Tool),
     Notes,
+}
+
+/// Files opened from outside arrive one launch at a time on some systems: those
+/// less than this apart are one selection.
+const BURST: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+struct Burst {
+    last: Option<Instant>,
+    /// No file of this selection has chosen the tool yet.
+    pending: bool,
+}
+
+impl Burst {
+    /// The tool to switch to, emptying the list, if `paths` are the first of
+    /// their selection that some tool can open.
+    fn tool(&mut self, paths: &[PathBuf], current: Tool, now: Instant) -> Option<Tool> {
+        if self
+            .last
+            .is_none_or(|last| now.duration_since(last) > BURST)
+        {
+            self.pending = true;
+        }
+        self.last = Some(now);
+        if !self.pending {
+            return None;
+        }
+        let tool = paths
+            .iter()
+            .find_map(|path| catalog::tool_for(path, current))?;
+        self.pending = false;
+        Some(tool)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -104,6 +138,16 @@ pub struct FileToolsApp {
     pub(crate) inputs: Vec<Input>,
     /// What was typed in the YouTube link box; never saved.
     pub(crate) links: String,
+    /// What was typed in the download box; saved only as queued downloads.
+    pub(crate) urls: String,
+    pub(crate) downloads: Downloads,
+    /// A screen area is being selected or read.
+    pub(crate) capturing: bool,
+    pub(crate) screen_text: String,
+    pub(crate) screen_error: Option<String>,
+    /// Text to put on the clipboard on the next frame that is drawn.
+    copy: Option<String>,
+    burst: Burst,
     /// Feedback about the file list: added, skipped, removed.
     pub(crate) notice: String,
     pub(crate) opts: Options,
@@ -129,7 +173,12 @@ pub struct FileToolsApp {
 }
 
 impl FileToolsApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        data: PathBuf,
+        paths: Vec<PathBuf>,
+        listen: bool,
+    ) -> Self {
         let config = Config::load();
         let (tx, rx) = channel();
         let mut app = Self {
@@ -141,6 +190,13 @@ impl FileToolsApp {
             last_tool: config.tool,
             inputs: Vec::new(),
             links: String::new(),
+            urls: String::new(),
+            downloads: Downloads::load(data.clone()),
+            capturing: false,
+            screen_text: String::new(),
+            screen_error: None,
+            copy: None,
+            burst: Burst::default(),
             notice: String::new(),
             opts: config.opts,
             job: None,
@@ -167,6 +223,12 @@ impl FileToolsApp {
         app.apply_theme(&cc.egui_ctx);
 
         app.detect(&cc.egui_ctx);
+        if listen {
+            background::listen(data, app.tx.clone(), cc.egui_ctx.clone());
+        }
+        if !paths.is_empty() {
+            app.open_paths(&cc.egui_ctx, paths);
+        }
         app
     }
 
@@ -288,6 +350,85 @@ impl FileToolsApp {
         (links, bad)
     }
 
+    /// The typed addresses to download, and why the first bad line is bad.
+    pub(crate) fn parsed_urls(&self) -> (Vec<String>, Option<String>) {
+        let mut urls = Vec::new();
+        let mut bad = None;
+        for line in self.urls.lines().filter(|line| !line.trim().is_empty()) {
+            let parsed = if filetools_youtube::parse_link(line).is_ok() {
+                Err("use YouTube Download for YouTube links".to_owned())
+            } else {
+                filetools_download::parse_url(line)
+            };
+            match parsed {
+                Ok(url) if !urls.contains(&url) => urls.push(url),
+                Ok(_) => {}
+                Err(error) => bad = bad.or(Some(error)),
+            }
+        }
+        (urls, bad)
+    }
+
+    /// Where downloads go.
+    fn download_dir(&self) -> Option<PathBuf> {
+        self.opts
+            .output_dir
+            .clone()
+            .or_else(dirs::download_dir)
+            .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+    }
+
+    fn enqueue(&mut self) {
+        let urls = self.parsed_urls().0;
+        let Some(dir) = self.download_dir() else {
+            self.status = "Choose a folder for the downloads.".to_owned();
+            return;
+        };
+        // Only when adding: a resumed download must not recreate its folder.
+        if let Err(error) = std::fs::create_dir_all(&dir) {
+            self.status = format!("Could not create {}: {error}", dir.display());
+            return;
+        }
+        self.downloads.add(urls, &dir);
+        self.urls.clear();
+    }
+
+    fn capture(&mut self, ctx: &egui::Context) {
+        let Some(tesseract) = self.toolchain.tesseract.clone() else {
+            return;
+        };
+        let (lang, psm) = (self.opts.ocr_lang.clone(), self.opts.ocr_psm);
+        self.capturing = true;
+        self.screen_error = None;
+        let wait = !wayland();
+        if wait {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        background::spawn(self.tx.clone(), ctx.clone(), move || {
+            if wait {
+                // Let the window get out of the way.
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            Done::ScreenText(background::screen_text(&tesseract, &lang, psm))
+        });
+    }
+
+    /// Files opened from a file manager: they replace the list.
+    fn open_paths(&mut self, ctx: &egui::Context, paths: Vec<PathBuf>) {
+        if paths.is_empty() {
+            return;
+        }
+        let current = self.current_tool();
+        if let Some(tool) = self.burst.tool(&paths, current, Instant::now()) {
+            self.inputs.clear();
+            self.notice.clear();
+            self.select_tool(tool);
+        }
+        if self.ready_for_files() {
+            self.add_paths(ctx, paths);
+        }
+    }
+
     /// Why the run button is disabled, phrased for the user.
     pub(crate) fn blocked_reason(&self, tool: Tool) -> Option<String> {
         if self.detecting {
@@ -296,6 +437,19 @@ impl FileToolsApp {
         let missing = self.missing(tool);
         if !missing.is_empty() {
             return Some(format!("Needs {}", missing.join(", ")));
+        }
+        // Neither of these two waits for the conversion job.
+        if tool == Tool::DownloadFiles {
+            return match self.parsed_urls() {
+                (_, Some(error)) => Some(format!("Check the addresses: {error}")),
+                (urls, _) if urls.is_empty() => Some("Paste a link first".to_owned()),
+                _ => None,
+            };
+        }
+        if tool == Tool::ScreenOcr {
+            return self
+                .capturing
+                .then(|| "A capture is already running".to_owned());
         }
         if self.job.is_some() {
             return Some("A job is already running".to_owned());
@@ -331,6 +485,11 @@ impl FileToolsApp {
     pub(crate) fn start_job(&mut self, tool: Tool, ctx: &egui::Context) {
         if self.blocked_reason(tool).is_some() {
             return;
+        }
+        match tool {
+            Tool::DownloadFiles => return self.enqueue(),
+            Tool::ScreenOcr => return self.capture(ctx),
+            _ => {}
         }
         let (files, noun) = if tool == Tool::YoutubeDownload {
             (self.parsed_links().0, "link")
@@ -552,6 +711,31 @@ impl FileToolsApp {
                     self.scanning -= 1;
                     self.merge(found, skipped);
                 }
+                Done::Open(paths) => {
+                    // On Wayland the window can only ask for attention.
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(
+                        egui::UserAttentionType::Informational,
+                    ));
+                    self.open_paths(ctx, paths);
+                }
+                Done::ScreenText(result) => {
+                    self.capturing = false;
+                    if !wayland() {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                    match result {
+                        Ok(Some(text)) => {
+                            self.copy = Some(text.clone());
+                            self.screen_text = text;
+                            self.status = "Text copied to the clipboard".to_owned();
+                        }
+                        Ok(None) => {}
+                        Err(error) => self.screen_error = Some(error),
+                    }
+                }
             }
         }
     }
@@ -598,6 +782,7 @@ impl eframe::App for FileToolsApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.notes.save();
         self.save_config();
+        self.downloads.shutdown();
         // Give the job a moment to kill its processes; otherwise ffmpeg keeps
         // running after the window is gone.
         if let Some(job) = &self.job {
@@ -617,6 +802,10 @@ impl eframe::App for FileToolsApp {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll_background(ctx);
         self.poll_job(ctx);
+        self.downloads.tick(self.toolchain.curl.as_deref(), ctx);
+        if self.downloads.is_active() {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
         self.notes.tick();
         // Auto-save only fires while frames keep coming; without this the last
         // edit sits unsaved as soon as the user stops typing.
@@ -629,6 +818,9 @@ impl eframe::App for FileToolsApp {
         let ctx = ui.ctx().clone();
         self.poll_shortcuts(&ctx);
         self.handle_drop(&ctx);
+        if let Some(text) = self.copy.take() {
+            ctx.copy_text(text);
+        }
 
         self.title_bar(ui);
         self.status_bar(ui);
@@ -652,6 +844,11 @@ impl eframe::App for FileToolsApp {
         self.paint_drop_overlay(&ctx);
         chrome::window_edges(&ctx);
     }
+}
+
+/// Wayland lets a window minimise itself but not come back.
+pub(crate) fn wayland() -> bool {
+    cfg!(target_os = "linux") && std::env::var_os("WAYLAND_DISPLAY").is_some()
 }
 
 pub(crate) fn plural(count: usize) -> &'static str {
@@ -697,6 +894,22 @@ pub(crate) fn compact_path(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opened_files_accumulate_within_a_burst() {
+        let mut burst = Burst::default();
+        let start = Instant::now();
+        let mut open = |name: &str, seconds| {
+            let at = start + Duration::from_secs(seconds);
+            burst.tool(&[PathBuf::from(name)], Tool::Checksums, at)
+        };
+        // Unknown files leave the choice to a later one of the same selection.
+        assert_eq!(open("a.exe", 0), None);
+        assert_eq!(open("a.pdf", 1), Some(Tool::PdfToMarkdown));
+        assert_eq!(open("b.png", 2), None);
+        assert_eq!(open("c.pdf", 4), None);
+        assert_eq!(open("d.png", 7), Some(Tool::ConvertImages));
+    }
 
     #[test]
     fn trimming_the_log_keeps_every_error() {

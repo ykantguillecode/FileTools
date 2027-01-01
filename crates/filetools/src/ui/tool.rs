@@ -5,6 +5,7 @@ use crate::theme;
 use crate::widgets;
 use filetools_core::Level;
 use filetools_core::sys;
+use filetools_download::{Item, State};
 
 use crate::app::*;
 
@@ -29,13 +30,20 @@ impl FileToolsApp {
             .show(ui, |ui| {
                 ui.set_max_width(ui.available_width().min(WIDTH));
                 self.dependency_callout(ui, tool);
-                if tool == Tool::YoutubeDownload {
-                    self.links_section(ui);
-                } else {
-                    self.files_section(ui, tool);
+                match tool {
+                    Tool::YoutubeDownload => self.links_section(ui),
+                    Tool::DownloadFiles => self.urls_section(ui),
+                    Tool::ScreenOcr => {}
+                    _ => self.files_section(ui, tool),
                 }
                 self.options_section(ui, tool);
-                self.output_section(ui, tool);
+                match tool {
+                    Tool::ScreenOcr => self.screen_section(ui),
+                    _ => self.output_section(ui, tool),
+                }
+                if tool == Tool::DownloadFiles {
+                    self.queue_section(ui);
+                }
                 if tool == self.log_tool {
                     self.activity_section(ui);
                 }
@@ -152,6 +160,103 @@ impl FileToolsApp {
         );
     }
 
+    fn urls_section(&mut self, ui: &mut egui::Ui) {
+        widgets::section(ui, "Links");
+        ui.add(
+            egui::TextEdit::multiline(&mut self.urls)
+                .desired_width(f32::INFINITY)
+                .desired_rows(3)
+                .hint_text("Paste web links, one per line"),
+        );
+        ui.add_space(4.0);
+        let (urls, bad) = self.parsed_urls();
+        if let Some(error) = bad {
+            ui.label(
+                RichText::new(format!("× {error}"))
+                    .small()
+                    .color(ui.visuals().error_fg_color),
+            );
+        } else if !urls.is_empty() {
+            widgets::small_muted(ui, format!("✓ {} link{}", urls.len(), plural(urls.len())));
+        }
+    }
+
+    fn queue_section(&mut self, ui: &mut egui::Ui) {
+        if let Some(error) = &self.downloads.error {
+            ui.label(RichText::new(error).color(ui.visuals().error_fg_color));
+        }
+        if self.downloads.items.is_empty() {
+            return;
+        }
+        widgets::section(ui, "Queue");
+        ui.horizontal(|ui| {
+            if ui.button("Pause all").clicked() {
+                self.downloads.pause(None);
+            }
+            if ui.button("Resume all").clicked() {
+                self.downloads.resume(None);
+            }
+            if ui.button("Clear finished").clicked() {
+                self.downloads.clear_finished();
+            }
+        });
+        ui.add_space(8.0);
+
+        let data = self.downloads.data();
+        let mut action = None;
+        widgets::panel_frame(ui).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            egui::ScrollArea::vertical()
+                .max_height(8.5 * ROW)
+                .auto_shrink([false, true])
+                .id_salt("download_queue")
+                .show_rows(ui, ROW, self.downloads.items.len(), |ui, range| {
+                    for index in range {
+                        let item = &self.downloads.items[index];
+                        download_row(ui, index, item, &data, &mut action);
+                    }
+                });
+        });
+        match action {
+            Some((id, Action::Pause)) => self.downloads.pause(Some(id)),
+            Some((id, Action::Resume)) => self.downloads.resume(Some(id)),
+            Some((id, Action::Remove)) => self.downloads.remove(id),
+            None => {}
+        }
+    }
+
+    fn screen_section(&mut self, ui: &mut egui::Ui) {
+        let idle = !self.capturing && self.screen_error.is_none() && self.screen_text.is_empty();
+        if idle && !wayland() {
+            return;
+        }
+        widgets::section(ui, "Text");
+        if wayland() {
+            widgets::small_muted(ui, "Move this window out of the way before capturing.");
+        }
+        if self.capturing {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(13.0));
+                widgets::small_muted(ui, "Waiting for the capture…");
+            });
+        }
+        if let Some(error) = &self.screen_error {
+            ui.label(RichText::new(format!("× {error}")).color(ui.visuals().error_fg_color));
+        }
+        if self.screen_text.is_empty() {
+            return;
+        }
+        if ui.button("Copy").clicked() {
+            ui.ctx().copy_text(self.screen_text.clone());
+        }
+        ui.add_space(4.0);
+        ui.add(
+            egui::TextEdit::multiline(&mut self.screen_text)
+                .desired_width(f32::INFINITY)
+                .desired_rows(8),
+        );
+    }
+
     fn files_section(&mut self, ui: &mut egui::Ui, tool: Tool) {
         let meta = tool.meta();
         let count = self.inputs.len();
@@ -261,7 +366,7 @@ impl FileToolsApp {
 
     fn output_section(&mut self, ui: &mut egui::Ui, tool: Tool) {
         widgets::section(ui, "Output");
-        let youtube = tool == Tool::YoutubeDownload;
+        let download = matches!(tool, Tool::YoutubeDownload | Tool::DownloadFiles);
 
         ui.horizontal_wrapped(|ui| {
             widgets::field(ui, "Folder");
@@ -276,7 +381,7 @@ impl FileToolsApp {
                 None => {
                     widgets::small_muted(
                         ui,
-                        if youtube {
+                        if download {
                             "Your Downloads folder"
                         } else {
                             "Next to each source file"
@@ -288,7 +393,7 @@ impl FileToolsApp {
             if ui.button("Choose…").clicked() {
                 self.pick_output(ui.ctx());
             }
-            let reset = if youtube {
+            let reset = if download {
                 "Use Downloads"
             } else {
                 "Use source"
@@ -298,6 +403,10 @@ impl FileToolsApp {
             }
         });
 
+        // Downloads never overwrite.
+        if tool == Tool::DownloadFiles {
+            return;
+        }
         ui.add_space(6.0);
         ui.checkbox(&mut self.opts.overwrite, "Overwrite existing files")
             .on_hover_text("Off: a number is added to the name instead of replacing a file");
@@ -397,6 +506,73 @@ impl FileToolsApp {
                 });
         });
     }
+}
+
+enum Action {
+    Pause,
+    Resume,
+    Remove,
+}
+
+fn download_row(
+    ui: &mut egui::Ui,
+    index: usize,
+    item: &Item,
+    data: &std::path::Path,
+    action: &mut Option<(u64, Action)>,
+) {
+    let name = item.saved.as_deref().map(sys::file_name);
+    let hover = match &item.error {
+        Some(error) => format!("{}\n{error}", item.url),
+        None => item.url.clone(),
+    };
+    row(
+        ui,
+        index,
+        name.as_deref().unwrap_or(&item.url),
+        &hover,
+        |ui| {
+            let mut click = |ui: &mut egui::Ui, label: &str, wanted: Action| {
+                if ui.small_button(label).clicked() {
+                    *action = Some((item.id, wanted));
+                }
+            };
+            click(ui, "Remove", Action::Remove);
+            match item.state {
+                State::Queued | State::Running => click(ui, "Pause", Action::Pause),
+                State::Paused => click(ui, "Resume", Action::Resume),
+                State::Failed => click(ui, "Retry", Action::Resume),
+                State::Done => {
+                    if let Some(saved) = &item.saved
+                        && ui.small_button("Show in folder").clicked()
+                    {
+                        sys::reveal(saved);
+                    }
+                }
+            }
+            if item.state == State::Done {
+                widgets::small_muted(ui, "✓ Done");
+                return;
+            }
+            let (have, total) = filetools_download::progress(item, data);
+            let size = match total {
+                Some(total) => format!("{} of {}", sys::human_size(have), sys::human_size(total)),
+                None => sys::human_size(have),
+            };
+            let text = match item.state {
+                State::Queued => "Queued".to_owned(),
+                State::Paused => format!("Paused · {size}"),
+                State::Failed => "× Failed".to_owned(),
+                _ => size,
+            };
+            widgets::small_muted(ui, text);
+            if item.state == State::Running
+                && let Some(total) = total.filter(|total| *total > 0)
+            {
+                widgets::progress(ui, have as f32 / total as f32, 90.0, None);
+            }
+        },
+    );
 }
 
 /// One list row: controls on the right, the name truncated in what is left.

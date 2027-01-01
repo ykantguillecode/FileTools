@@ -1391,6 +1391,7 @@ version = "1.0.0-alpha.2"
 dependencies = [
  "filetools-core",
  "percent-encoding",
+ "serde",
  "tempfile",
 ]
 

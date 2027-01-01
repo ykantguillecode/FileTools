@@ -129,6 +129,16 @@ impl FileToolsApp {
                 sys::reveal(&self.notes.dir);
                 ui.close();
             }
+            #[cfg(target_os = "macos")]
+            if ui.button("Add to Finder menu").clicked() {
+                self.status = match add_to_finder() {
+                    Ok(()) => {
+                        "Added “Convert with FileTools” to Finder's Quick Actions.".to_owned()
+                    }
+                    Err(error) => format!("Could not add the Finder menu: {error}"),
+                };
+                ui.close();
+            }
             ui.separator();
             if ui.button("Quit").clicked() {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -378,7 +388,7 @@ impl FileToolsApp {
                     .show(ui, |ui| {
                     widgets::muted(
                         ui,
-                        "Everything runs on this computer. Only YouTube Download uses the network.",
+                        "Everything runs on this computer. Only the Download tools use the network.",
                     );
                     ui.add_space(12.0);
                     for (name, ready) in self.converters() {
@@ -425,4 +435,24 @@ impl FileToolsApp {
             self.about = !(close || modal.should_close());
         }
     }
+}
+
+/// Install the Quick Action shipped inside the app bundle.
+#[cfg(target_os = "macos")]
+fn add_to_finder() -> Result<(), String> {
+    const NAME: &str = "Convert with FileTools.workflow";
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let source = exe
+        .ancestors()
+        .nth(2)
+        .ok_or("not running from the app bundle")?
+        .join("Resources")
+        .join(NAME);
+    let target = dirs::home_dir()
+        .ok_or("no home folder")?
+        .join("Library/Services")
+        .join(NAME);
+    let mut command = sys::command(std::path::Path::new("/usr/bin/ditto"));
+    command.arg(source).arg(target);
+    sys::run_capture_with_cancel(command, &std::sync::atomic::AtomicBool::new(false)).map(drop)
 }

@@ -67,11 +67,11 @@ Priority: optional
 Description: Local tools for documents, text, images, audio and video
  FileTools converts PDFs to Markdown, DOCX, text, SVG or images, runs OCR,
  converts and resizes images, converts audio and video, cleans and re-encodes
- text, renames batches, writes checksums, finds duplicate files and downloads
- audio or video from YouTube links.
+ text, renames batches, writes checksums, finds duplicate files, reads text off
+ the screen, downloads files from web links and audio or video from YouTube.
  .
- Files are processed on this computer. Only the YouTube download uses the
- network; it needs yt-dlp (or uv). The optional MarkItDown and pdf2docx
+ Files are processed on this computer. Only the two download tools use the
+ network; YouTube needs yt-dlp (or uv). The optional MarkItDown and pdf2docx
  converters need uv or the matching Python packages installed separately.
 EOF
 

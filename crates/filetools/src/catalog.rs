@@ -361,7 +361,7 @@ impl Tool {
                 category: Category::Download,
                 name: "YouTube Download",
                 blurb: "Save a video or its audio from a link.",
-                detail: "Downloads with yt-dlp. This is the one tool that uses the network. Only download content you have the right to.",
+                detail: "Downloads with yt-dlp. Only download content you have the right to.",
                 action: "Download",
                 accepts: &[],
                 output: "Video or audio files",
@@ -409,7 +409,6 @@ const OPENERS: [Tool; 9] = [
 
 /// The tool to open `path` with: `current` if it can take it, else the first
 /// that can.
-#[allow(dead_code)] // until files can be opened from outside the window
 pub fn tool_for(path: &Path, current: Tool) -> Option<Tool> {
     let takes = |tool: &Tool| background::accepted(path, tool.meta().accepts);
     Some(current)

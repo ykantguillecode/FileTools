@@ -7,7 +7,7 @@ use crate::app::*;
 impl FileToolsApp {
     pub(crate) fn options_section(&mut self, ui: &mut egui::Ui, tool: Tool) {
         // Nothing to tune: an empty Options section would just be a heading.
-        if tool == Tool::PdfToMarkdown {
+        if matches!(tool, Tool::PdfToMarkdown | Tool::DownloadFiles) {
             return;
         }
         widgets::section(ui, "Options");
@@ -117,7 +117,7 @@ impl FileToolsApp {
                     }
                 }
 
-                if matches!(tool, Tool::OcrPdf | Tool::ImageOcr) {
+                if matches!(tool, Tool::OcrPdf | Tool::ImageOcr | Tool::ScreenOcr) {
                     widgets::field(ui, "Language");
                     let mut languages = self.toolchain.ocr_langs.clone();
                     if languages.is_empty() {

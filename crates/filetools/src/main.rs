@@ -2,13 +2,10 @@
 
 mod app;
 mod background;
-#[allow(dead_code)]
 mod capture;
 mod catalog;
 mod chrome;
-#[allow(dead_code)]
 mod downloads;
-#[allow(dead_code)]
 mod instance;
 mod jobs;
 mod md;
@@ -20,21 +17,22 @@ mod theme;
 mod ui;
 mod widgets;
 
-// Declared ahead of the code that uses them.
-use filetools_download as _;
-
 fn main() -> eframe::Result {
     let paths = instance::paths_from(std::env::args_os().skip(1));
+    let data = dirs::data_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("FileTools");
     // Held until the app closes: it is what makes this the only instance.
-    let _lock = match dirs::data_dir().map(|dir| instance::start(&dir.join("FileTools"), &paths)) {
-        Some(Ok(instance::Start::Forwarded)) => return Ok(()),
-        Some(Ok(instance::Start::Primary(lock))) => lock,
-        Some(Err(error)) => {
+    let lock = match instance::start(&data, &paths) {
+        Ok(instance::Start::Forwarded) => return Ok(()),
+        Ok(instance::Start::Primary(lock)) => lock,
+        Err(error) => {
             eprintln!("{error}");
             None
         }
-        None => None,
     };
+    // Without the lock, the inbox belongs to someone else.
+    let listen = lock.is_some();
 
     let viewport = egui::ViewportBuilder::default()
         .with_title("FileTools")
@@ -58,6 +56,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "FileTools",
         options,
-        Box::new(|cc| Ok(Box::new(app::FileToolsApp::new(cc)))),
+        Box::new(move |cc| Ok(Box::new(app::FileToolsApp::new(cc, data, paths, listen)))),
     )
 }

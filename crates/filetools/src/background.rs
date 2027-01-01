@@ -1,10 +1,15 @@
-//! Slow things kept off the UI thread: finding converters, file dialogs and
-//! walking folders. Each sends one [`Done`] back and wakes the window.
+//! Slow things kept off the UI thread: finding converters, file dialogs,
+//! walking folders, reading the screen and listening for other launches. Each
+//! sends [`Done`] back and wakes the window.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 
 use filetools_core::sys::Toolchain;
+
+use crate::{capture, instance};
 
 pub struct Input {
     pub path: PathBuf,
@@ -21,6 +26,10 @@ pub enum Done {
         found: Vec<Input>,
         skipped: usize,
     },
+    /// Another launch handed over its files; none means just show the window.
+    Open(Vec<PathBuf>),
+    /// Text read from the screen; `None` if the selection was cancelled.
+    ScreenText(Result<Option<String>, String>),
 }
 
 pub fn spawn(tx: Sender<Done>, ctx: egui::Context, work: impl FnOnce() -> Done + Send + 'static) {
@@ -32,6 +41,32 @@ pub fn spawn(tx: Sender<Done>, ctx: egui::Context, work: impl FnOnce() -> Done +
 
 pub fn detect(tx: Sender<Done>, ctx: egui::Context) {
     spawn(tx, ctx, || Done::Toolchain(Box::new(Toolchain::detect())));
+}
+
+pub fn listen(dir: PathBuf, tx: Sender<Done>, ctx: egui::Context) {
+    std::thread::spawn(move || {
+        loop {
+            for paths in instance::take_inbox(&dir) {
+                if tx.send(Done::Open(paths)).is_err() {
+                    return;
+                }
+                ctx.request_repaint();
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    });
+}
+
+/// Let the user select part of the screen and read the text in it.
+pub fn screen_text(tesseract: &Path, lang: &str, psm: u32) -> Result<Option<String>, String> {
+    // Dropping it deletes the capture, unless the portal saved it elsewhere.
+    let directory =
+        tempfile::tempdir().map_err(|error| format!("could not create a folder: {error}"))?;
+    let Some(image) = capture::area(directory.path())? else {
+        return Ok(None);
+    };
+    let cancel = AtomicBool::new(false);
+    filetools_images::read_text(tesseract, &image, lang, psm, &cancel).map(Some)
 }
 
 /// Whether a tool reading these extensions can take `path`; empty takes all.

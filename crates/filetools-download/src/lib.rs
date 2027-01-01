@@ -6,8 +6,9 @@ use std::sync::atomic::AtomicBool;
 
 use filetools_core::sys;
 use percent_encoding::percent_decode_str;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum State {
     Queued,
     Running,
@@ -16,7 +17,7 @@ pub enum State {
     Failed,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Item {
     /// Names the partial file, so it must not be reused while one is on disk.
     pub id: u64,

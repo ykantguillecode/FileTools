@@ -1,5 +1,6 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use filetools_core::options::OutFormat;
 use filetools_core::{Ctx, ffmpeg, sys};
@@ -8,36 +9,52 @@ use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Rgba, RgbaImag
 
 pub fn ocr(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
     let tesseract = ctx.program(ctx.toolchain.tesseract.as_deref(), "Tesseract")?;
-    let language = if ctx.opts.ocr_lang.trim().is_empty() {
-        "eng".to_owned()
-    } else {
-        ctx.opts.ocr_lang.trim().to_owned()
-    };
-
-    let mut command = sys::command(&tesseract);
-    // Files already run in parallel; stop each tesseract from doing so too.
-    command
-        .env("OMP_THREAD_LIMIT", "1")
-        .arg(file)
-        .arg("stdout")
-        .arg("-l")
-        .arg(&language)
-        .arg("--psm")
-        .arg(ctx.opts.ocr_psm.clamp(0, 13).to_string());
-    let text = ctx.run(command)?;
-
-    if text.trim().is_empty() {
-        return Err("Tesseract found no text in this image.".to_owned());
-    }
+    let language = language(&ctx.opts.ocr_lang).to_owned();
+    let psm = ctx.opts.ocr_psm;
+    let text = read_text(&tesseract, file, &language, psm, ctx.cancel_flag())?;
 
     let target = ctx.output(file, "txt");
-    let target = ctx.write_text(&target, text.trim_end())?;
+    let target = ctx.write_text(&target, &text)?;
     ctx.info(format!(
         "{} → {} ({language})",
         sys::file_name(file),
         sys::file_name(&target)
     ));
     Ok(vec![target])
+}
+
+fn language(lang: &str) -> &str {
+    match lang.trim() {
+        "" => "eng",
+        lang => lang,
+    }
+}
+
+/// The text Tesseract reads in `file`, without trailing blank space.
+pub fn read_text(
+    tesseract: &Path,
+    file: &Path,
+    lang: &str,
+    psm: u32,
+    cancel: &AtomicBool,
+) -> Result<String, String> {
+    let mut command = sys::command(tesseract);
+    // Files already run in parallel; stop each tesseract from doing so too.
+    command
+        .env("OMP_THREAD_LIMIT", "1")
+        .arg(file)
+        .arg("stdout")
+        .arg("-l")
+        .arg(language(lang))
+        .arg("--psm")
+        .arg(psm.clamp(0, 13).to_string());
+    let (text, _) = sys::run_capture_with_cancel(command, cancel)?;
+
+    let text = text.trim_end();
+    if text.is_empty() {
+        return Err("Tesseract found no text in this image.".to_owned());
+    }
+    Ok(text.to_owned())
 }
 
 pub fn convert(file: &Path, ctx: &mut Ctx) -> Result<Vec<PathBuf>, String> {
@@ -254,8 +271,6 @@ fn save(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
-
     use filetools_core::ctx::claim_inputs;
     use filetools_core::options::Options;
     use filetools_core::sys::Toolchain;
@@ -362,5 +377,33 @@ mod tests {
         let huge = DynamicImage::new_rgb8(20000, 1);
         assert!(save(huge, OutFormat::Webp, &target, &mut ctx).is_err());
         assert_eq!(std::fs::read(&target).unwrap(), b"old");
+    }
+
+    #[test]
+    fn reads_the_text_in_a_png() {
+        let Some(tesseract) = sys::find_program(&["tesseract"]) else {
+            eprintln!("OCR skipped: Tesseract is not installed");
+            return;
+        };
+        // "HELLO" as 5x7 block letters, one byte per row.
+        let glyphs: [[u8; 7]; 5] = [
+            [17, 17, 17, 31, 17, 17, 17],
+            [31, 16, 16, 30, 16, 16, 31],
+            [16, 16, 16, 16, 16, 16, 31],
+            [16, 16, 16, 16, 16, 16, 31],
+            [14, 17, 17, 17, 17, 17, 14],
+        ];
+        let image = image::GrayImage::from_fn(440, 140, |x, y| {
+            let (x, y) = (x.wrapping_sub(40) / 12, y.wrapping_sub(28) / 12);
+            let ink = (x / 6 < 5 && x % 6 < 5 && y < 7)
+                && glyphs[(x / 6) as usize][y as usize] & (16 >> (x % 6)) != 0;
+            image::Luma([if ink { 0 } else { 255 }])
+        });
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hello.png");
+        image.save(&path).unwrap();
+        let cancel = AtomicBool::new(false);
+        let text = read_text(&tesseract, &path, "", 7, &cancel).unwrap();
+        assert_eq!(text, "HELLO");
     }
 }

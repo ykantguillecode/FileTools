@@ -22,9 +22,20 @@ mod widgets;
 
 // Declared ahead of the code that uses them.
 use filetools_download as _;
-use percent_encoding as _;
 
 fn main() -> eframe::Result {
+    let paths = instance::paths_from(std::env::args_os().skip(1));
+    // Held until the app closes: it is what makes this the only instance.
+    let _lock = match dirs::data_dir().map(|dir| instance::start(&dir.join("FileTools"), &paths)) {
+        Some(Ok(instance::Start::Forwarded)) => return Ok(()),
+        Some(Ok(instance::Start::Primary(lock))) => lock,
+        Some(Err(error)) => {
+            eprintln!("{error}");
+            None
+        }
+        None => None,
+    };
+
     let viewport = egui::ViewportBuilder::default()
         .with_title("FileTools")
         .with_app_id("filetools")

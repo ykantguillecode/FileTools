@@ -1335,6 +1335,7 @@ dependencies = [
  "filetools-audio",
  "filetools-core",
  "filetools-documents",
+ "filetools-download",
  "filetools-files",
  "filetools-images",
  "filetools-text",
@@ -1342,6 +1343,7 @@ dependencies = [
  "filetools-youtube",
  "image",
  "lopdf",
+ "percent-encoding",
  "pulldown-cmark",
  "rfd",
  "serde",
@@ -1378,6 +1380,15 @@ dependencies = [
  "dirs",
  "filetools-core",
  "lopdf",
+ "tempfile",
+]
+
+[[package]]
+name = "filetools-download"
+version = "1.0.0-alpha.2"
+dependencies = [
+ "filetools-core",
+ "percent-encoding",
  "tempfile",
 ]
 

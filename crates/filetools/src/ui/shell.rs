@@ -44,7 +44,7 @@ impl FileToolsApp {
         );
     }
 
-    fn converters(&self) -> [(&'static str, bool); 6] {
+    fn converters(&self) -> [(&'static str, bool); 7] {
         let tools = &self.toolchain;
         [
             ("MarkItDown", tools.has_markitdown()),
@@ -53,6 +53,7 @@ impl FileToolsApp {
             ("Python", tools.has_python_tools()),
             ("ffmpeg", tools.ffmpeg.is_some()),
             ("yt-dlp", tools.yt_dlp.is_some() || tools.uv.is_some()),
+            ("curl", tools.curl.is_some()),
         ]
     }
 

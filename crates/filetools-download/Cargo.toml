@@ -1,0 +1,13 @@
+[package]
+name = "filetools-download"
+description = "Resumable file downloads for FileTools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+filetools-core.workspace = true
+percent-encoding.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

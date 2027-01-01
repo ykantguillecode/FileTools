@@ -2,8 +2,14 @@
 
 mod app;
 mod background;
+#[allow(dead_code)]
+mod capture;
 mod catalog;
 mod chrome;
+#[allow(dead_code)]
+mod downloads;
+#[allow(dead_code)]
+mod instance;
 mod jobs;
 mod md;
 mod notes;
@@ -13,6 +19,10 @@ mod system_theme;
 mod theme;
 mod ui;
 mod widgets;
+
+// Declared ahead of the code that uses them.
+use filetools_download as _;
+use percent_encoding as _;
 
 fn main() -> eframe::Result {
     let viewport = egui::ViewportBuilder::default()

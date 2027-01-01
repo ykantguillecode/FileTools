@@ -57,6 +57,7 @@ pub struct Toolchain {
     pub yt_dlp: Option<PathBuf>,
     pub node: Option<PathBuf>,
     pub deno: Option<PathBuf>,
+    pub curl: Option<PathBuf>,
     /// The yt-dlp that would run (installed or through uv) accepts `--js-runtimes`.
     pub yt_dlp_js: bool,
     pub ocr_langs: Vec<String>,
@@ -86,6 +87,7 @@ impl Toolchain {
             yt_dlp,
             node: find_program(&["node", "nodejs"]),
             deno: find_program(&["deno"]),
+            curl: find_program(&["curl"]),
             yt_dlp_js,
             markitdown: find_program(&["markitdown"]),
             tesseract,
@@ -431,7 +433,8 @@ pub fn sanitise(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|character| match character {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0' => '-',
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            control if control.is_control() => '-',
             other => other,
         })
         .collect();

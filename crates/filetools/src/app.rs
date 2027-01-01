@@ -216,10 +216,10 @@ impl FileToolsApp {
         self.save_config();
     }
 
-    /// Keep only the files `tool` can read. The YouTube tool has no file list,
-    /// so visiting it leaves the list alone.
+    /// Keep only the files `tool` can read. Visiting a tool with no file list
+    /// leaves the list alone.
     fn drop_unreadable(&mut self, tool: Tool) {
-        if tool == Tool::YoutubeDownload {
+        if !tool.takes_files() {
             return;
         }
         let before = self.inputs.len();
@@ -469,7 +469,7 @@ impl FileToolsApp {
         if matches!(self.section, Section::Notes) {
             self.select_tool(self.last_tool);
         }
-        self.current_tool() != Tool::YoutubeDownload
+        self.current_tool().takes_files()
     }
 
     pub(crate) fn pick_files(&mut self, ctx: &egui::Context) {
@@ -588,7 +588,8 @@ impl FileToolsApp {
         if self.ready_for_files() {
             self.add_paths(ctx, dropped);
         } else {
-            self.status = "YouTube Download takes links, not files.".to_owned();
+            let name = self.current_tool().meta().name;
+            self.status = format!("{name} does not take files.");
         }
     }
 }

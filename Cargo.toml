@@ -16,6 +16,8 @@ filetools-files = { path = "crates/filetools-files" }
 filetools-audio = { path = "crates/filetools-audio" }
 filetools-video = { path = "crates/filetools-video" }
 filetools-youtube = { path = "crates/filetools-youtube" }
+filetools-download = { path = "crates/filetools-download" }
+percent-encoding = "2"
 eframe = { version = "0.36", default-features = false, features = [
     "accesskit",
     "default_fonts",

@@ -1,5 +1,9 @@
+use std::path::Path;
+
 use filetools_core::sys::Toolchain;
 use serde::{Deserialize, Serialize};
+
+use crate::background;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Serialize, Deserialize)]
 pub enum Category {
@@ -51,6 +55,7 @@ pub enum Tool {
     SplitPdf,
     RotatePdf,
     ImageOcr,
+    ScreenOcr,
     ConvertImages,
     ResizeImages,
     ImagesToPdf,
@@ -64,6 +69,7 @@ pub enum Tool {
     ConvertAudio,
     ConvertVideo,
     YoutubeDownload,
+    DownloadFiles,
 }
 
 pub struct Meta {
@@ -78,7 +84,7 @@ pub struct Meta {
 }
 
 impl Tool {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 25] = [
         Self::PdfToMarkdown,
         Self::PdfToDocx,
         Self::PdfToText,
@@ -89,6 +95,7 @@ impl Tool {
         Self::SplitPdf,
         Self::RotatePdf,
         Self::ImageOcr,
+        Self::ScreenOcr,
         Self::ConvertImages,
         Self::ResizeImages,
         Self::ImagesToPdf,
@@ -102,6 +109,7 @@ impl Tool {
         Self::ConvertAudio,
         Self::ConvertVideo,
         Self::YoutubeDownload,
+        Self::DownloadFiles,
     ];
 
     pub fn meta(self) -> Meta {
@@ -204,6 +212,16 @@ impl Tool {
                 action: "Extract text",
                 accepts: &["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"],
                 output: "Plain text (.txt)",
+                group: false,
+            },
+            Self::ScreenOcr => Meta {
+                category: Category::Images,
+                name: "Screen to Text",
+                blurb: "Read text from an area of the screen.",
+                detail: "Select an area with your system's screenshot tool and Tesseract reads the text in it.",
+                action: "Capture area",
+                accepts: &[],
+                output: "Text",
                 group: false,
             },
             Self::ConvertImages => Meta {
@@ -349,12 +367,51 @@ impl Tool {
                 output: "Video or audio files",
                 group: false,
             },
+            Self::DownloadFiles => Meta {
+                category: Category::Download,
+                name: "Download Files",
+                blurb: "Save files from web links, with pause and resume.",
+                detail: "Downloads with curl over HTTP or HTTPS. Only download content you have the right to.",
+                action: "Add to queue",
+                accepts: &[],
+                output: "Downloaded files",
+                group: false,
+            },
         }
     }
 
     pub fn category(self) -> Category {
         self.meta().category
     }
+
+    /// Whether the tool works on a list of files.
+    pub fn takes_files(self) -> bool {
+        !matches!(
+            self,
+            Self::YoutubeDownload | Self::DownloadFiles | Self::ScreenOcr
+        )
+    }
+}
+
+/// The tool to open `path` with: `current` if it can take it, else the first
+/// that can.
+#[allow(dead_code)] // until files can be opened from outside the window
+pub fn tool_for(path: &Path, current: Tool) -> Option<Tool> {
+    const OPENERS: [Tool; 9] = [
+        Tool::ConvertImages,
+        Tool::ConvertVideo,
+        Tool::ConvertAudio,
+        Tool::PdfToMarkdown,
+        Tool::PdfToDocx,
+        Tool::PdfToText,
+        Tool::PdfToSvg,
+        Tool::PdfToImages,
+        Tool::DocToMarkdown,
+    ];
+    let takes = |tool: &Tool| background::accepted(path, tool.meta().accepts);
+    Some(current)
+        .filter(|tool| OPENERS.contains(tool) && takes(tool))
+        .or_else(|| OPENERS.into_iter().find(takes))
 }
 
 /// How to install one of the backends named by [`Tool::missing`].
@@ -365,6 +422,7 @@ pub fn install_command(missing: &str) -> &'static str {
     match missing {
         "Tesseract" => "sudo apt install tesseract-ocr",
         "ffmpeg" => "sudo apt install ffmpeg",
+        "curl" => "sudo apt install curl",
         // Only reported when uv is missing too, so use pipx.
         "yt-dlp" => "sudo apt install pipx && pipx install \"yt-dlp[default]\"",
         "MarkItDown" => "sudo apt install pipx && pipx install \"markitdown[all]\"",
@@ -407,7 +465,8 @@ impl Tool {
                 need(toolchain.pdfinfo.is_some(), "pdfinfo (poppler)");
                 need(toolchain.pdfunite.is_some(), "pdfunite (poppler)");
             }
-            Self::ImageOcr => need(toolchain.tesseract.is_some(), "Tesseract"),
+            Self::ImageOcr | Self::ScreenOcr => need(toolchain.tesseract.is_some(), "Tesseract"),
+            Self::DownloadFiles => need(toolchain.curl.is_some(), "curl"),
             Self::MergePdf => need(toolchain.pdfunite.is_some(), "pdfunite (poppler)"),
             Self::SplitPdf => {
                 need(toolchain.pdfseparate.is_some(), "pdfseparate (poppler)");
@@ -431,5 +490,21 @@ impl Tool {
             _ => {}
         }
         missing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tool_for_keeps_the_current_tool_when_it_can() {
+        let pick = |name: &str, current| tool_for(Path::new(name), current);
+        let any = Tool::Checksums;
+        assert_eq!(pick("a.PDF", any), Some(Tool::PdfToMarkdown));
+        assert_eq!(pick("a.pdf", Tool::PdfToText), Some(Tool::PdfToText));
+        assert_eq!(pick("a.mp4", Tool::ConvertAudio), Some(Tool::ConvertAudio));
+        assert_eq!(pick("a.gif", any), Some(Tool::ConvertImages));
+        assert_eq!(pick("a.exe", any), None);
     }
 }

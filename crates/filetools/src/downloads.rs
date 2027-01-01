@@ -21,8 +21,10 @@ struct Running {
 
 pub struct Downloads {
     pub items: Vec<Item>,
-    /// Why the queue could not be saved.
+    /// Why the queue could not be read or saved.
     pub error: Option<String>,
+    /// The saved queue is not ours to change: nothing is added or written.
+    pub off: bool,
     running: Vec<Running>,
     tx: Sender<(u64, Result<PathBuf, String>)>,
     rx: Receiver<(u64, Result<PathBuf, String>)>,
@@ -35,13 +37,25 @@ impl Downloads {
     /// used when asked to.
     pub fn load(dir: PathBuf) -> Self {
         let path = dir.join("downloads.json");
-        let mut items: Vec<Item> = match std::fs::read(&path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-                let _ = std::fs::rename(&path, path.with_extension("json.bad"));
-                Vec::new()
-            }),
-            Err(_) => Vec::new(),
+        let read = match std::fs::read(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+            result => result
+                .map_err(|error| error.to_string())
+                .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string())),
         };
+        let (mut error, mut off) = (None, false);
+        let mut items: Vec<Item> = read.unwrap_or_else(|why| {
+            let bad = path.with_extension("json.bad");
+            let then = match std::fs::rename(&path, &bad) {
+                Ok(()) => format!("It was moved to {}.", bad.display()),
+                Err(_) => {
+                    off = true;
+                    "Downloads are off so it is not overwritten.".to_owned()
+                }
+            };
+            error = Some(format!("Could not read the download queue: {why}. {then}"));
+            Vec::new()
+        });
         for item in &mut items {
             if matches!(item.state, State::Queued | State::Running) {
                 item.state = State::Paused;
@@ -50,7 +64,22 @@ impl Downloads {
         let (tx, rx) = channel();
         Self {
             items,
-            error: None,
+            error,
+            off,
+            running: Vec::new(),
+            tx,
+            rx,
+            dir,
+        }
+    }
+
+    /// An empty queue that leaves the saved one alone.
+    pub fn off(dir: PathBuf, why: &str) -> Self {
+        let (tx, rx) = channel();
+        Self {
+            items: Vec::new(),
+            error: Some(why.to_owned()),
+            off: true,
             running: Vec::new(),
             tx,
             rx,
@@ -63,6 +92,9 @@ impl Downloads {
     }
 
     pub fn add(&mut self, urls: Vec<String>, dir: &Path) {
+        if self.off {
+            return;
+        }
         for url in urls {
             // The clock, so a lost queue never reuses the name of a partial file.
             let now = SystemTime::now()
@@ -231,6 +263,9 @@ impl Downloads {
     }
 
     fn save(&mut self) {
+        if self.off {
+            return;
+        }
         let path = self.dir.join("downloads.json");
         self.error = serde_json::to_vec_pretty(&self.items)
             .map_err(|error| error.to_string())
@@ -286,5 +321,28 @@ mod tests {
         std::fs::write(temp.path().join("downloads.json"), "{").unwrap();
         assert!(Downloads::load(temp.path().to_path_buf()).items.is_empty());
         assert!(temp.path().join("downloads.json.bad").exists());
+    }
+
+    #[test]
+    fn a_queue_that_cannot_be_read_is_set_aside_or_left_alone() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("downloads.json");
+        let bad = temp.path().join("downloads.json.bad");
+
+        // Reading a folder fails with something other than "not found".
+        std::fs::create_dir(&path).unwrap();
+        let queue = Downloads::load(temp.path().to_path_buf());
+        assert!(queue.error.is_some() && !queue.off);
+        assert!(bad.is_dir() && !path.exists());
+
+        // A folder with contents in the way: it cannot be set aside.
+        std::fs::write(bad.join("x"), "").unwrap();
+        std::fs::write(&path, "{").unwrap();
+        let mut queue = Downloads::load(temp.path().to_path_buf());
+        assert!(queue.error.is_some() && queue.off);
+        queue.add(vec!["http://a.org".to_owned()], temp.path());
+        queue.shutdown();
+        assert!(queue.items.is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{");
     }
 }

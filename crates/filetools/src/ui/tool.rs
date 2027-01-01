@@ -226,7 +226,8 @@ impl FileToolsApp {
     }
 
     fn screen_section(&mut self, ui: &mut egui::Ui) {
-        let idle = !self.capturing && self.screen_error.is_none() && self.screen_text.is_empty();
+        let idle =
+            self.capture.is_none() && self.screen_error.is_none() && self.screen_text.is_empty();
         if idle && !wayland() {
             return;
         }
@@ -234,11 +235,16 @@ impl FileToolsApp {
         if wayland() {
             widgets::small_muted(ui, "Move this window out of the way before capturing.");
         }
-        if self.capturing {
+        if self.capture.is_some() {
+            let mut cancel = false;
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(13.0));
                 widgets::small_muted(ui, "Waiting for the capture…");
+                cancel = ui.small_button("Cancel").clicked();
             });
+            if cancel {
+                self.cancel_capture(ui.ctx());
+            }
         }
         if let Some(error) = &self.screen_error {
             ui.label(RichText::new(format!("× {error}")).color(ui.visuals().error_fg_color));

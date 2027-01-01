@@ -26,13 +26,23 @@ fn main() -> eframe::Result {
     let lock = match instance::start(&data, &paths) {
         Ok(instance::Start::Forwarded) => return Ok(()),
         Ok(instance::Start::Primary(lock)) => lock,
+        Ok(instance::Start::Busy) => {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("FileTools")
+                .set_description(
+                    "FileTools is already running but does not answer. Close it and try again.",
+                )
+                .show();
+            std::process::exit(1);
+        }
         Err(error) => {
             eprintln!("{error}");
             None
         }
     };
-    // Without the lock, the inbox belongs to someone else.
-    let listen = lock.is_some();
+    // Without the lock, the inbox and the download queue may be someone else's.
+    let primary = lock.is_some();
 
     let viewport = egui::ViewportBuilder::default()
         .with_title("FileTools")
@@ -56,6 +66,6 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "FileTools",
         options,
-        Box::new(move |cc| Ok(Box::new(app::FileToolsApp::new(cc, data, paths, listen)))),
+        Box::new(move |cc| Ok(Box::new(app::FileToolsApp::new(cc, data, paths, primary)))),
     )
 }

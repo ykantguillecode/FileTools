@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
@@ -141,8 +143,10 @@ pub struct FileToolsApp {
     /// What was typed in the download box; saved only as queued downloads.
     pub(crate) urls: String,
     pub(crate) downloads: Downloads,
-    /// A screen area is being selected or read.
-    pub(crate) capturing: bool,
+    /// Set while a screen area is being selected or read; cancels it.
+    pub(crate) capture: Option<Arc<AtomicBool>>,
+    /// Set once the window is going away.
+    closing: Arc<AtomicBool>,
     pub(crate) screen_text: String,
     pub(crate) screen_error: Option<String>,
     /// Text to put on the clipboard on the next frame that is drawn.
@@ -177,7 +181,7 @@ impl FileToolsApp {
         cc: &eframe::CreationContext<'_>,
         data: PathBuf,
         paths: Vec<PathBuf>,
-        listen: bool,
+        primary: bool,
     ) -> Self {
         let config = Config::load();
         let (tx, rx) = channel();
@@ -191,8 +195,16 @@ impl FileToolsApp {
             inputs: Vec::new(),
             links: String::new(),
             urls: String::new(),
-            downloads: Downloads::load(data.clone()),
-            capturing: false,
+            downloads: if primary {
+                Downloads::load(data.clone())
+            } else {
+                Downloads::off(
+                    data.clone(),
+                    "Downloads are off: FileTools could not make sure it is the only one running.",
+                )
+            },
+            capture: None,
+            closing: Arc::default(),
             screen_text: String::new(),
             screen_error: None,
             copy: None,
@@ -223,8 +235,9 @@ impl FileToolsApp {
         app.apply_theme(&cc.egui_ctx);
 
         app.detect(&cc.egui_ctx);
-        if listen {
-            background::listen(data, app.tx.clone(), cc.egui_ctx.clone());
+        if primary {
+            let closing = app.closing.clone();
+            background::listen(data, closing, app.tx.clone(), cc.egui_ctx.clone());
         }
         if !paths.is_empty() {
             app.open_paths(&cc.egui_ctx, paths);
@@ -398,7 +411,8 @@ impl FileToolsApp {
             return;
         };
         let (lang, psm) = (self.opts.ocr_lang.clone(), self.opts.ocr_psm);
-        self.capturing = true;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.capture = Some(cancel.clone());
         self.screen_error = None;
         let wait = !wayland();
         if wait {
@@ -409,8 +423,23 @@ impl FileToolsApp {
                 // Let the window get out of the way.
                 std::thread::sleep(Duration::from_millis(300));
             }
-            Done::ScreenText(background::screen_text(&tesseract, &lang, psm))
+            let text = background::screen_text(&tesseract, &lang, psm, &cancel);
+            Done::ScreenText(cancel, text)
         });
+    }
+
+    pub(crate) fn cancel_capture(&mut self, ctx: &egui::Context) {
+        if let Some(cancel) = self.capture.take() {
+            cancel.store(true, Ordering::Relaxed);
+            self.restore_after_capture(ctx);
+        }
+    }
+
+    fn restore_after_capture(&self, ctx: &egui::Context) {
+        if !wayland() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        }
     }
 
     /// Files opened from a file manager: they replace the list.
@@ -440,6 +469,9 @@ impl FileToolsApp {
         }
         // Neither of these two waits for the conversion job.
         if tool == Tool::DownloadFiles {
+            if self.downloads.off {
+                return Some("Downloads are off".to_owned());
+            }
             return match self.parsed_urls() {
                 (_, Some(error)) => Some(format!("Check the addresses: {error}")),
                 (urls, _) if urls.is_empty() => Some("Paste a link first".to_owned()),
@@ -448,7 +480,8 @@ impl FileToolsApp {
         }
         if tool == Tool::ScreenOcr {
             return self
-                .capturing
+                .capture
+                .is_some()
                 .then(|| "A capture is already running".to_owned());
         }
         if self.job.is_some() {
@@ -720,12 +753,11 @@ impl FileToolsApp {
                     ));
                     self.open_paths(ctx, paths);
                 }
-                Done::ScreenText(result) => {
-                    self.capturing = false;
-                    if !wayland() {
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-                    }
+                // Cancelled: a newer capture may be running by now.
+                Done::ScreenText(cancel, _) if cancel.load(Ordering::Relaxed) => {}
+                Done::ScreenText(_, result) => {
+                    self.capture = None;
+                    self.restore_after_capture(ctx);
                     match result {
                         Ok(Some(text)) => {
                             self.copy = Some(text.clone());
@@ -780,6 +812,7 @@ impl FileToolsApp {
 
 impl eframe::App for FileToolsApp {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.closing.store(true, Ordering::Relaxed);
         self.notes.save();
         self.save_config();
         self.downloads.shutdown();

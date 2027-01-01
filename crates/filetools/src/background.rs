@@ -3,7 +3,8 @@
 //! sends [`Done`] back and wakes the window.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
@@ -28,8 +29,9 @@ pub enum Done {
     },
     /// Another launch handed over its files; none means just show the window.
     Open(Vec<PathBuf>),
-    /// Text read from the screen; `None` if the selection was cancelled.
-    ScreenText(Result<Option<String>, String>),
+    /// Text read from the screen; `None` if the selection was cancelled. The
+    /// flag is set if the app gave up on this capture.
+    ScreenText(Arc<AtomicBool>, Result<Option<String>, String>),
 }
 
 pub fn spawn(tx: Sender<Done>, ctx: egui::Context, work: impl FnOnce() -> Done + Send + 'static) {
@@ -43,9 +45,11 @@ pub fn detect(tx: Sender<Done>, ctx: egui::Context) {
     spawn(tx, ctx, || Done::Toolchain(Box::new(Toolchain::detect())));
 }
 
-pub fn listen(dir: PathBuf, tx: Sender<Done>, ctx: egui::Context) {
+/// Stops emptying the inbox once `closing` is set, so later launches keep their
+/// files and start on their own.
+pub fn listen(dir: PathBuf, closing: Arc<AtomicBool>, tx: Sender<Done>, ctx: egui::Context) {
     std::thread::spawn(move || {
-        loop {
+        while !closing.load(Ordering::Relaxed) {
             for paths in instance::take_inbox(&dir) {
                 if tx.send(Done::Open(paths)).is_err() {
                     return;
@@ -58,15 +62,19 @@ pub fn listen(dir: PathBuf, tx: Sender<Done>, ctx: egui::Context) {
 }
 
 /// Let the user select part of the screen and read the text in it.
-pub fn screen_text(tesseract: &Path, lang: &str, psm: u32) -> Result<Option<String>, String> {
+pub fn screen_text(
+    tesseract: &Path,
+    lang: &str,
+    psm: u32,
+    cancel: &AtomicBool,
+) -> Result<Option<String>, String> {
     // Dropping it deletes the capture, unless the portal saved it elsewhere.
     let directory =
         tempfile::tempdir().map_err(|error| format!("could not create a folder: {error}"))?;
-    let Some(image) = capture::area(directory.path())? else {
+    let Some(image) = capture::area(directory.path(), cancel)? else {
         return Ok(None);
     };
-    let cancel = AtomicBool::new(false);
-    filetools_images::read_text(tesseract, &image, lang, psm, &cancel).map(Some)
+    filetools_images::read_text(tesseract, &image, lang, psm, cancel).map(Some)
 }
 
 /// Whether a tool reading these extensions can take `path`; empty takes all.
@@ -114,6 +122,27 @@ pub fn scan(paths: Vec<PathBuf>, accepts: &[&str]) -> Done {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closing_app_leaves_the_inbox_alone() {
+        let directory = tempfile::tempdir().unwrap();
+        let inbox = directory.path().join("inbox");
+        std::fs::create_dir(&inbox).unwrap();
+        let message = inbox.join("1-1.json");
+        std::fs::write(&message, "[]").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let closing = Arc::new(AtomicBool::new(true));
+
+        listen(
+            directory.path().to_path_buf(),
+            closing,
+            tx,
+            egui::Context::default(),
+        );
+        // The thread ends at once, dropping its sender.
+        assert!(rx.recv().is_err());
+        assert!(message.exists());
+    }
 
     #[test]
     fn scan_goes_deep_and_filters() {

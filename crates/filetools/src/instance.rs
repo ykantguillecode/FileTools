@@ -11,12 +11,17 @@ use filetools_core::sys;
 /// Messages older than this were meant for an app that is long gone.
 const STALE: Duration = Duration::from_secs(30);
 
+/// Half-second waits for the running instance to answer.
+const TRIES: usize = if cfg!(test) { 6 } else { 20 };
+
 pub enum Start {
     /// Carry on starting, keeping the lock alive. `None` if locking is not
     /// supported here (some network filesystems).
     Primary(Option<File>),
     /// The running instance took the paths.
     Forwarded,
+    /// Another instance holds the lock but did not take the paths.
+    Busy,
 }
 
 /// The file arguments, made absolute. Options are ignored: macOS may pass
@@ -60,7 +65,7 @@ pub fn start(dir: &Path, paths: &[PathBuf]) -> Result<Start, String> {
         .map_or(0, |time| time.as_nanos());
     let message = inbox.join(format!("{}-{nanos}.json", std::process::id()));
 
-    for _ in 0..20 {
+    for _ in 0..TRIES {
         sys::write_atomic(&message, &bytes)?;
         std::thread::sleep(Duration::from_millis(500));
         // Whoever removes the message owns it: if it is gone, it was taken.
@@ -74,7 +79,7 @@ pub fn start(dir: &Path, paths: &[PathBuf]) -> Result<Start, String> {
             return Ok(Start::Primary(Some(lock)));
         }
     }
-    Err("the running FileTools did not answer".to_owned())
+    Ok(Start::Busy)
 }
 
 /// The paths other launches have sent since the last call, one entry each; an
@@ -134,6 +139,14 @@ mod tests {
 
         drop(lock);
         assert!(matches!(start(dir, &[]), Ok(Start::Primary(Some(_)))));
+    }
+
+    #[test]
+    fn a_running_instance_that_does_not_answer_is_busy() {
+        let directory = tempfile::tempdir().unwrap();
+        let _lock = start(directory.path(), &[]);
+        assert!(matches!(start(directory.path(), &[]), Ok(Start::Busy)));
+        assert!(take_inbox(directory.path()).is_empty());
     }
 
     #[test]

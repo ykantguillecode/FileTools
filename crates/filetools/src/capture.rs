@@ -1,20 +1,22 @@
 //! Screen area capture, with each system's own selector.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Let the user select part of the screen and return it as an image file, or
-/// `None` if they cancel. Blocks until then: call it off the UI thread.
+/// `None` if they cancel. Blocks until then: call it off the UI thread. `cancel`
+/// ends the wait on Windows, where the snipping tool reports nothing.
 ///
 /// The file is normally inside `dir`. The desktop portal chooses its own place,
 /// possibly the user's Pictures folder, so only delete what is inside `dir`.
-pub fn area(dir: &Path) -> Result<Option<PathBuf>, String> {
+pub fn area(dir: &Path, cancel: &AtomicBool) -> Result<Option<PathBuf>, String> {
     std::fs::create_dir_all(dir)
         .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_nanos());
-    take(dir.join(format!("screen-{nanos}.png")))
+    take(dir.join(format!("screen-{nanos}.png")), cancel)
 }
 
 /// Run a screenshot program that writes `file`; no file means cancelled.
@@ -42,12 +44,12 @@ fn run(program: &Path, args: &[&str], file: PathBuf) -> Result<Option<PathBuf>, 
 }
 
 #[cfg(target_os = "macos")]
-fn take(file: PathBuf) -> Result<Option<PathBuf>, String> {
+fn take(file: PathBuf, _cancel: &AtomicBool) -> Result<Option<PathBuf>, String> {
     run(Path::new("/usr/sbin/screencapture"), &["-i", "-x"], file)
 }
 
 #[cfg(windows)]
-fn take(file: PathBuf) -> Result<Option<PathBuf>, String> {
+fn take(file: PathBuf, cancel: &AtomicBool) -> Result<Option<PathBuf>, String> {
     use std::time::{Duration, Instant};
 
     let failed = |error: arboard::Error| format!("could not read the clipboard: {error}");
@@ -56,9 +58,11 @@ fn take(file: PathBuf) -> Result<Option<PathBuf>, String> {
     opener::open("ms-screenclip:")
         .map_err(|error| format!("could not open the screen snipping tool: {error}"))?;
 
-    // The snipping tool reports nothing, so a cancel ends with the time limit.
+    // A dismissed snipping tool looks like a slow user: wait for the limit.
     let start = Instant::now();
-    while start.elapsed() < Duration::from_secs(60) {
+    while start.elapsed() < Duration::from_secs(60)
+        && !cancel.load(std::sync::atomic::Ordering::Relaxed)
+    {
         std::thread::sleep(Duration::from_millis(300));
         let Ok(image) = clipboard.get_image() else {
             continue;
@@ -80,7 +84,7 @@ fn take(file: PathBuf) -> Result<Option<PathBuf>, String> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn take(file: PathBuf) -> Result<Option<PathBuf>, String> {
+fn take(file: PathBuf, _cancel: &AtomicBool) -> Result<Option<PathBuf>, String> {
     let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some();
     let find = |name: &str| filetools_core::sys::find_program(&[name]);

@@ -1,138 +1,146 @@
-# FileTools
+<div align="center">
 
-<p align="center">
-  <img src="assets/icons/filetools.svg" alt="Logo de FileTools" width="128">
+<img src="assets/icons/filetools.svg" alt="FileTools logo" width="128">
+
+<h1 align="center">FileTools</h1>
+
+<p>Convert and process PDFs, images, audio, video and text on your own computer, without uploading anything.</p>
+
+<p>
+<a href="https://github.com/ykantguillecode/FileTools/actions/workflows/ci.yml"><img src="https://github.com/ykantguillecode/FileTools/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+<a href="https://github.com/ykantguillecode/FileTools/releases"><img src="https://img.shields.io/github/v/release/ykantguillecode/FileTools?include_prereleases" alt="Latest release"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/ykantguillecode/FileTools" alt="License"></a>
 </p>
 
-> **Convert and process PDFs, images, audio, video and text on your own computer, without uploading anything.**
-
-**[⬇ Download the latest release](https://github.com/ykantguillecode/FileTools/releases/latest)** · Alpha. Built for Linux; Windows and macOS builds are untested.
+</div>
 
 <p align="center"><img src="docs/screenshot-light.png" alt="FileTools main window" width="800"></p>
 
-FileTools es una aplicación de escritorio (pensada para Linux; hay paquetes para Windows y macOS sin probar a mano), escrita en Rust con egui, que reúne herramientas locales para documentos PDF, imágenes, audio, vídeo, texto y ficheros. Los trabajos se ejecutan en segundo plano y pueden cancelarse. Solo las dos herramientas de descarga (ficheros y YouTube) usan la red.
+## Features
 
-## Tema oscuro
+A desktop app written in Rust with egui, with local tools for PDF documents, images, audio, video, text and files. Jobs run in the background and can be cancelled. Only the two download tools (files and YouTube) use the network.
 
-![Tema oscuro](docs/screenshot-dark.png)
-
-La aplicación sigue el tema del sistema.
-
-## Herramientas
-
-| Categoría | Herramienta | Entrada | Salida | Requiere |
+| Category | Tool | Input | Output | Requires |
 |---|---|---|---|---|
 | PDF | PDF to Markdown | PDF | Markdown (.md) | MarkItDown |
-| PDF | PDF to DOCX | PDF | Word (.docx) | uv o Python |
-| PDF | PDF to Text | PDF | Texto (.txt) | pdftotext (poppler) |
-| PDF | PDF to SVG | PDF | SVG, una página por fichero | pdftocairo (poppler) |
-| PDF | PDF to Images | PDF | PNG o JPEG | pdftoppm y pdfinfo (poppler) |
-| PDF | OCR PDF | PDF | PDF con capa de texto y .txt | Tesseract, pdftoppm, pdfinfo, pdfunite |
+| PDF | PDF to DOCX | PDF | Word (.docx) | uv or Python |
+| PDF | PDF to Text | PDF | Text (.txt) | pdftotext (poppler) |
+| PDF | PDF to SVG | PDF | SVG, one file per page | pdftocairo (poppler) |
+| PDF | PDF to Images | PDF | PNG or JPEG | pdftoppm and pdfinfo (poppler) |
+| PDF | OCR PDF | PDF | PDF with a text layer, and .txt | Tesseract, pdftoppm, pdfinfo, pdfunite |
 | PDF | Merge PDFs | PDF | PDF | pdfunite (poppler) |
-| PDF | Split PDF | PDF | PDF, por páginas o por bloques | pdfseparate, pdfunite, pdfinfo |
-| PDF | Rotate PDF | PDF | PDF | Ninguno |
-| Images | Image to Text | PNG, JPEG, TIFF, BMP, WebP | Texto (.txt) | Tesseract |
-| Images | Screen to Text | Zona de la pantalla | Texto editable, copiado al portapapeles | Tesseract |
-| Images | Convert Images | PNG, JPEG, WebP, TIFF, BMP, GIF, ICO, AVIF | PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, AVIF | Ninguno (AVIF necesita ffmpeg; para guardarlo, 5.1 o posterior) |
-| Images | Resize Images | PNG, JPEG, WebP, TIFF, BMP, GIF, ICO, AVIF | Mismo formato, con lado máximo | Ninguno (AVIF necesita ffmpeg; para guardarlo, 5.1 o posterior) |
-| Images | Images to PDF | PNG, JPEG, WebP, TIFF, BMP | PDF, una página A4 por imagen | uv o Python |
+| PDF | Split PDF | PDF | PDF, by pages or by blocks | pdfseparate, pdfunite, pdfinfo |
+| PDF | Rotate PDF | PDF | PDF | None |
+| Images | Image to Text | PNG, JPEG, TIFF, BMP, WebP | Text (.txt) | Tesseract |
+| Images | Screen to Text | Screen region | Editable text, copied to the clipboard | Tesseract |
+| Images | Convert Images | PNG, JPEG, WebP, TIFF, BMP, GIF, ICO, AVIF | PNG, JPEG, WebP, GIF, BMP, TIFF, ICO, AVIF | None (AVIF needs ffmpeg; 5.1 or later to save it) |
+| Images | Resize Images | PNG, JPEG, WebP, TIFF, BMP, GIF, ICO, AVIF | Same format, capped at a maximum side | None (AVIF needs ffmpeg; 5.1 or later to save it) |
+| Images | Images to PDF | PNG, JPEG, WebP, TIFF, BMP | PDF, one A4 page per image | uv or Python |
 | Documents | Document to Markdown | DOCX, PPTX, XLSX, XLS, HTML, EPUB, CSV, JSON, XML, TXT, MD, MSG, ZIP | Markdown (.md) | MarkItDown |
-| Text | Fix Text Encoding | TXT, MD, CSV, JSON, XML, HTML, SRT, LOG | UTF-8 (.txt) | Ninguno |
-| Text | Clean Up Text | TXT, MD, CSV, JSON, XML, HTML, SRT, LOG | Texto (.txt) | Ninguno |
-| Text | Find and Replace | TXT, MD, CSV, JSON, XML, HTML, SRT, LOG | Texto (.txt), literal o regex | Ninguno |
-| Files | Rename Files | Cualquiera | Ficheros renombrados | Ninguno |
-| Files | SHA-256 Checksums | Cualquiera | SHA256SUMS.txt | Ninguno |
-| Files | Find Duplicates | Cualquiera | duplicates.txt | Ninguno |
-| Audio | Convert Audio | MP3, WAV, FLAC, OGG, OPUS, M4A, AAC, WMA, AIFF, y el audio de MP4, MKV, MOV, WebM, AVI | MP3, M4A, Opus, OGG, FLAC, WAV | ffmpeg |
+| Text | Fix Text Encoding | TXT, MD, CSV, JSON, XML, HTML, SRT, LOG | UTF-8 (.txt) | None |
+| Text | Clean Up Text | TXT, MD, CSV, JSON, XML, HTML, SRT, LOG | Text (.txt) | None |
+| Text | Find and Replace | TXT, MD, CSV, JSON, XML, HTML, SRT, LOG | Text (.txt), literal or regex | None |
+| Files | Rename Files | Any | Renamed files | None |
+| Files | SHA-256 Checksums | Any | SHA256SUMS.txt | None |
+| Files | Find Duplicates | Any | duplicates.txt | None |
+| Audio | Convert Audio | MP3, WAV, FLAC, OGG, OPUS, M4A, AAC, WMA, AIFF, and the audio of MP4, MKV, MOV, WebM, AVI | MP3, M4A, Opus, OGG, FLAC, WAV | ffmpeg |
 | Video | Convert Video | MP4, MKV, MOV, WebM, AVI, M4V, MPG, WMV, FLV, TS, GIF | MP4, MKV, MOV, WebM, GIF | ffmpeg |
-| Download | YouTube Download | Enlace de YouTube | Vídeo o audio | ffmpeg, y yt-dlp o uv |
-| Download | Download Files | Enlaces HTTP o HTTPS | Ficheros, con cola, pausa y reanudación | curl |
+| Download | YouTube Download | YouTube link | Video or audio | ffmpeg, and yt-dlp or uv |
+| Download | Download Files | HTTP or HTTPS links | Files, with queue, pause and resume | curl |
 
-Las herramientas de la categoría Files y Text no necesitan ningún programa externo. Las que indican ffmpeg, poppler, Tesseract, MarkItDown, uv o yt-dlp muestran en la interfaz qué falta antes de ejecutarse.
+Tools in the Files and Text categories need no external program. Those that list ffmpeg, poppler, Tesseract, MarkItDown, uv or yt-dlp show in the interface what is missing before they run.
 
-## Instalación
+The app follows the system theme.
 
-Los paquetes `.deb`, `.rpm`, `.AppImage`, el instalador de Windows y el `.dmg` de macOS están en [releases](https://github.com/ykantguillecode/FileTools/releases).
+![Dark theme](docs/screenshot-dark.png)
 
-El paquete `.deb` se genera con `packaging/build-deb.sh` (ver más abajo) y queda en `dist/` con el nombre `filetools_<versión>_<arquitectura>.deb`. Para instalarlo:
+## Install
+
+The `.deb`, `.rpm` and `.AppImage` packages, the Windows installer and the macOS `.dmg` are on the [releases page](https://github.com/ykantguillecode/FileTools/releases).
+
+The `.deb` package is generated with `packaging/build-deb.sh` (see [Build from source](#build-from-source)) and is written to `dist/` as `filetools_<version>_<architecture>.deb`. To install it:
 
 ```sh
-sudo apt install ./dist/<fichero>.deb
+sudo apt install ./dist/<file>.deb
 ```
 
-Sustituye `<fichero>` por el nombre que aparezca en `dist/`. Con la versión actual del workspace el nombre es `filetools_1.0.0~alpha.3_<arquitectura>.deb`.
+Replace `<file>` with the name that appears in `dist/`. With the current workspace version the name is `filetools_1.0.0~alpha.3_<architecture>.deb`.
 
-## Abrir ficheros desde el gestor de ficheros
+### Dependencies
 
-«Convert with FileTools» abre la app con los ficheros cargados y la herramienta elegida. El `.deb` y el `.rpm` instalan la entrada en Dolphin, Nemo y Nautilus (este último necesita `python3-nautilus`); el instalador de Windows la añade al menú contextual; en macOS se activa con «File > Add to Finder menu». **El AppImage no instala menús.** Solo se abre una ventana: un segundo arranque entrega sus ficheros a la que ya está abierta.
-
-## Dependencias
-
-Dependencias obligatorias. El paquete `.deb` las declara en `Depends`:
+Required. The `.deb` package declares them in `Depends`:
 
 - `curl`
 - `ffmpeg`
 - `poppler-utils`
-- `tesseract-ocr` y `tesseract-ocr-eng`
-- `libegl1` y `libxkbcommon-x11-0`, además de las bibliotecas compartidas que enlaza el binario
+- `tesseract-ocr` and `tesseract-ocr-eng`
+- `libegl1` and `libxkbcommon-x11-0`, plus the shared libraries the binary links against
 
-Dependencias opcionales. El paquete las declara en `Recommends`:
+Optional. The package declares them in `Recommends`:
 
 - `python3`
-- `python3-nautilus`, para el menú contextual de Nautilus
-- `yt-dlp`, necesario para la descarga de YouTube si no se usa uv
+- `python3-nautilus`, for the Nautilus context menu
+- `yt-dlp`, needed for YouTube downloads if uv is not used
 
-Otras dependencias opcionales, que no instala el paquete:
+Other optional dependencies, which the package does not install:
 
-- **uv**: se usa si está instalado para ejecutar los conversores en Python (PDF a DOCX e imágenes a PDF) y, si no hay yt-dlp, para ejecutar yt-dlp.
-- **MarkItDown**: se busca como comando `markitdown` o como módulo `python3 -m markitdown`. Se instala por separado.
+- **uv**: used if installed to run the Python converters (PDF to DOCX and images to PDF) and, if there is no yt-dlp, to run yt-dlp.
+- **MarkItDown**: looked up as the `markitdown` command or the `python3 -m markitdown` module. Installed separately.
 
-Si falta una dependencia, la herramienta correspondiente lo indica y muestra el comando de instalación sugerido.
+If a dependency is missing, the tool that needs it says so and shows the suggested install command.
 
-## Compilación y pruebas
+## Usage
 
-Requiere un toolchain de Rust con la edición 2024.
+Only download content you have the rights to.
+
+### Open files from the file manager
+
+"Convert with FileTools" opens the app with the files loaded and the tool chosen. The `.deb` and `.rpm` install the entry in Dolphin, Nemo and Nautilus (the latter needs `python3-nautilus`); the Windows installer adds it to the context menu; on macOS you enable it with "File > Add to Finder menu". **The AppImage installs no menus.** Only one window is opened: a second launch hands its files to the one already open.
+
+## Build from source
+
+Requires a Rust toolchain with edition 2024.
 
 ```sh
-cargo build --release -p filetools   # binario en target/release/filetools
-cargo run -p filetools               # ejecutar desde el código
+cargo build --release -p filetools   # binary in target/release/filetools
+cargo run -p filetools               # run from source
 cargo fmt
 cargo clippy --workspace
 cargo test --workspace
-packaging/build-deb.sh               # genera dist/*.deb
+packaging/build-deb.sh               # generates dist/*.deb
 ```
 
-`scripts/render-icon.sh` regenera los PNG del icono a partir de `assets/icons/filetools.svg`. Usa `uv run` con `cairosvg`, que uv descarga la primera vez.
+`scripts/render-icon.sh` regenerates the icon PNGs from `assets/icons/filetools.svg`. It uses `uv run` with `cairosvg`, which uv downloads the first time.
 
-## Estructura del workspace
+### Workspace layout
 
-| Crate | Contenido |
+| Crate | Contents |
 |---|---|
-| `filetools` | Aplicación: interfaz egui, tema, cola de trabajos y catálogo de herramientas |
-| `filetools-core` | Opciones, procesos externos, contexto de trabajo, FFmpeg, ejecución en paralelo y detección de herramientas |
-| `filetools-documents` | PDF y conversión de documentos; incluye los scripts Python `pdf_to_docx.py` e `images_to_pdf.py` |
-| `filetools-images` | Conversión, redimensionado y OCR de imágenes |
-| `filetools-text` | Codificación, limpieza y buscar y reemplazar en texto |
-| `filetools-files` | Renombrado, sumas SHA-256 y búsqueda de duplicados |
-| `filetools-audio` | Conversión de audio |
-| `filetools-video` | Conversión de vídeo |
-| `filetools-youtube` | Descarga de vídeo o audio desde enlaces de YouTube |
-| `filetools-download` | Descargas reanudables con el curl del sistema |
+| `filetools` | Application: egui interface, theme, job queue and tool catalog |
+| `filetools-core` | Options, external processes, job context, FFmpeg, parallel execution and tool detection |
+| `filetools-documents` | PDF and document conversion; includes the Python scripts `pdf_to_docx.py` and `images_to_pdf.py` |
+| `filetools-images` | Image conversion, resizing and OCR |
+| `filetools-text` | Text encoding, cleanup, and find and replace |
+| `filetools-files` | Renaming, SHA-256 checksums and duplicate search |
+| `filetools-audio` | Audio conversion |
+| `filetools-video` | Video conversion |
+| `filetools-youtube` | Video or audio download from YouTube links |
+| `filetools-download` | Resumable downloads with the system curl |
 
-Cada crate de dominio depende de `filetools-core`. La aplicación depende de todos los dominios. Los dominios no dependen entre sí.
+Each domain crate depends on `filetools-core`. The application depends on all the domains. The domains do not depend on each other.
 
-## Privacidad
+## Privacy
 
-Los ficheros se procesan en el equipo. La aplicación no envía ficheros a ningún servicio.
+Files are processed on your computer. The app sends no files to any service.
 
-Solo usan la red las herramientas de descarga, y solo cuando se les pide: YouTube Download ejecuta yt-dlp contra YouTube, y Download Files ejecuta curl contra las direcciones pegadas. La cola se guarda en `downloads.json`, en la carpeta de datos de la aplicación, con las direcciones completas (incluidos los tokens que lleven); al reabrir, lo pendiente aparece en pausa.
+Only the download tools use the network, and only when asked: YouTube Download runs yt-dlp against YouTube, and Download Files runs curl against the pasted addresses. The queue is saved in `downloads.json`, in the app's data folder, with the full addresses (including any tokens they carry); on reopening, pending items appear paused.
 
-Algunos conversores en Python se ejecutan con `uv run --with <paquete>`: pdf2docx y PyMuPDF para las herramientas de PDF a DOCX e imágenes a PDF. La primera vez que se usan, uv descarga esos paquetes desde su índice. Lo mismo ocurre con yt-dlp cuando no está instalado y se ejecuta con `uv tool run`. Si se instalan los paquetes por adelantado, o si se usa `python3` sin uv, no hay descarga.
+Some Python converters run with `uv run --with <package>`: pdf2docx and PyMuPDF for the PDF to DOCX and images to PDF tools. The first time they are used, uv downloads those packages from its index. The same happens with yt-dlp when it is not installed and runs with `uv tool run`. If you install the packages beforehand, or use `python3` without uv, nothing is downloaded.
 
-## Uso
+## Status and limitations
 
-Descarga solo contenido sobre el que tengas derechos.
+Alpha. Built for Linux. There are Windows and macOS packages, but they have not been tested by hand.
 
-## Licencia
+## License
 
-FileTools se distribuye bajo la [GNU General Public License v3.0 o posterior](LICENSE) (GPL-3.0-or-later). Las fuentes Inter Display se incluyen bajo la licencia SIL Open Font License 1.1 (`assets/fonts/OFL-1.1.txt`).
+FileTools is distributed under the [GNU General Public License v3.0 or later](LICENSE) (GPL-3.0-or-later). The Inter Display fonts are included under the SIL Open Font License 1.1 (`assets/fonts/OFL-1.1.txt`).

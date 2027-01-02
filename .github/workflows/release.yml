@@ -12,21 +12,7 @@ permissions:
 jobs:
   # En 24.04: las pruebas de AVIF necesitan ffmpeg 5.1 o posterior.
   test:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: Dependencias de sistema
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libgtk-3-dev libwayland-dev libx11-xcb-dev libxkbcommon-dev \
-            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            ffmpeg poppler-utils tesseract-ocr tesseract-ocr-eng
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - name: Conversores de Python para las pruebas
-        uses: astral-sh/setup-uv@v10.4.2
-      - run: uv tool install 'markitdown[all]'
-      - run: cargo test --workspace --locked
+    uses: ./.github/workflows/ci.yml
 
   linux:
     # Ubuntu antiguo a propósito: fija la glibc mínima de los paquetes.
@@ -43,6 +29,8 @@ jobs:
             libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev rpm
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: deb, rpm y AppImage
         run: |
           curl -fsSL -o "$RUNNER_TEMP/appimagetool" https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
@@ -66,6 +54,8 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked -p filetools-download
       - run: packaging/build-dmg.sh
       - uses: actions/upload-artifact@v7
@@ -83,6 +73,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked -p filetools-core -p filetools-files -p filetools-text -p filetools-download
       - run: cargo build --release --locked -p filetools
       - name: Instalador
